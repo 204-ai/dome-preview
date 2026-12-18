@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#060607">
+<title>Dome preview</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="viewer.css">
+<script type="module" src="viewer.js"></script>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="Dome view. Drag or use the arrow keys to look around, scroll or pinch to zoom, W A S D to walk."></canvas>
+
+<header class="bar top" id="top">
+  <label class="pick"><span class="sr">Film</span><select id="film"></select></label>
+  <label class="pick"><span class="sr">Seat</span><select id="seat"></select></label>
+  <span class="spacer"></span>
+  <button id="open" title="Play a dome master from this device (nothing is uploaded)">Open file…</button>
+  <button id="reset" title="Face the front again (R)">Reset view</button>
+  <button id="full" title="Fullscreen (F)">Fullscreen</button>
+  <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v,.webm" hidden>
+</header>
+
+<div id="start" class="start">
+  <h1 id="title">Dome preview</h1>
+  <p id="description"></p>
+  <button id="go" class="go" disabled>▶ Play</button>
+  <p class="hint">Drag to look around · scroll or pinch to zoom · arrow keys, W A S D to walk · space to pause</p>
+</div>
+
+<footer class="bar bottom" id="bottom">
+  <button id="play" class="icon" aria-label="Play">▶</button>
+  <output id="now">0:00</output>
+  <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position in the film">
+  <output id="dur">0:00</output>
+  <button id="mute" class="icon" aria-label="Mute">🔊</button>
+  <button id="link" title="Copy a link to this moment">Link</button>
+</footer>
+<p id="status" role="status"></p>
+<div id="drop" class="drop" hidden>Drop a dome master to play it here</div>
+</body>
+</html>
