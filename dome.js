@@ -159,12 +159,6 @@ export function focalPx(view, size) {
   const k = lensK(view);
   return size / 2 / (Math.tan(k * view.fov * Math.PI / 360) / k);
 }
-// the fov that keeps the picture's centre the same size when the lens changes from `view.lens` to k
-export function fovForLens(view, k) {
-  const r = Math.tan(lensK(view) * view.fov * Math.PI / 360) / lensK(view);
-  return 360 / Math.PI * Math.atan(k * r) / k;
-}
-
 // the head's right, up and forward for a yaw and pitch (degrees; no roll), as in drift-seat-view.py
 export function headBasis(view) {
   const rad = Math.PI / 180, y = view.yaw * rad, p = view.pitch * rad;

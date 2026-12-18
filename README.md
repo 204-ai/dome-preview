@@ -7,12 +7,22 @@ W A S D to walk along the rows. **Guides** (button or G, on by default) draw the
 dome's rim, rings 30° and 60° above it, the meridian through the front, the zenith, a FRONT wedge on the rim and,
 under the rim, a dim room with the raked rows. With guides off the picture is exactly the seat-view projection.
 
-**Lens** (button or K): *Flat* (the default) is the rectilinear view, a flat window onto the dome; straight lines
-stay straight, and past ~110° wide the edges are stretched and so softer. *Curved* is the stereographic view
-(`drift-seat-view.py --lens 0.5`, as the share copies were made): the centre stays the same size, the view gets
-wider and the edges stay sharp, and lines bend. **Stats** (button or I) shows the frame rates, dropped frames, the
+**Lens** (the menu, or K): how the view is laid onto your flat screen. The dome mapping is the same in all three;
+only the screen's projection changes. An eye sees about 60° sharply and about 180° in all; a flat screen shows a
+slice of that and must choose between straight lines and kept shapes:
+
+- *natural* (the default): stereographic (`drift-seat-view.py --lens 0.5`), 90° across. Shapes stay round everywhere:
+  at the side edges things are drawn 1.17× larger than at the centre, equally in both directions.
+- *wide*: stereographic, 140° across (as the share copies, 136°): most of the dome at once, edges 1.5× larger.
+- *rectilinear*: 110° across, the earlier default: a wide-angle photo. Straight lines stay straight, but at the side
+  edges things are 3× longer toward the edge and 1.7× along it, so circles become ovals and the picture softens.
+
+**Stats** (button or I) shows the frame rates, dropped frames, the
 canvas and source sizes, the segment playing and how many master pixels one screen pixel spans at the centre and
-at the edge (under 1: magnified, softer).
+at the edge (under 1: magnified, softer), and the lens's stretch at the side edge.
+
+**Hide UI** (the button, H or \`; `&ui=0` in a link) leaves only the picture (and the guides, if on) for showing
+the film; the cursor hides when the mouse rests. H, \` or Esc, a tap, or a long press brings the controls back.
 
 Plain static files with no build step. GitHub Pages serves them from `main`.
 
@@ -29,7 +39,7 @@ Plain static files with no build step. GitHub Pages serves them from `main`.
 
 - `…/#<film-id>` opens a film from the catalog; `…/#<film-id>?t=95` starts at 1:35. The **Link** button copies
   a link to the current moment. Add `&guides=0` (or `&guides=1`) to set the guides for whoever opens the link,
-  `&lens=0.5` for the curved lens, `&stats=1` for the stats (`&dither=0` turns off the shader's ±1-code dither,
+  `&lens=wide` (or `natural`, `rect`) for the lens, `&ui=0` to open with the controls hidden, `&stats=1` for the stats (`&dither=0` turns off the shader's ±1-code dither,
   for comparisons).
 - `…/?src=<video-url>` plays any video URL. The server must send CORS headers, otherwise WebGL can't draw it.
   Add `&tilt=<degrees>` for a dome other than 15°.

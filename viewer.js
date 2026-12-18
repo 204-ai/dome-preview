@@ -1,4 +1,4 @@
-import {createDome, project, screenToUV, focalPx, fovForLens} from './dome.js';
+import {createDome, project, screenToUV, focalPx} from './dome.js';
 import {R, ROWS, SEATS, domeCentre, seatEye, rowHalfWidth} from './venue.js';
 import {initReview, shortHash} from './review.js';
 
@@ -13,14 +13,23 @@ try { dome = createDome(canvas); } catch (e) { console.error(e); }
 if (!dome) say('This browser cannot show the dome view (no WebGL).');
 
 // ------------------------------------------------------------------ the head and the seat
-const VIEW = {yaw: 0, pitch: 24, fov: 110};
-// the lens (see dome.js): 1 rectilinear, the default (a flat window onto the dome: what a seat sees, the edges
-// stretched); 0.5 curved (stereographic: the edges kept sharper, lines bend), as the share copies were made
-const LENSES = {1: 'Flat', 0.5: 'Curved'};
-// (link options may sit in the query or after the film in the hash: ?stats=1#the-drift?t=60&lens=0.5)
+const VIEW = {yaw: 0, pitch: 24};
+// How the view is laid onto the flat screen (the dome mapping itself is fixed; see dome.js). No flat picture can be
+// both straight-lined and undistorted over a wide view: an eye sees ~60° sharply and ~180° in all, a screen covers
+// a fraction of that. Rectilinear (k 1) keeps lines straight but stretches the edges (at 110° wide, things at the
+// screen's side are drawn 3× longer toward the edge than across: circles become ovals). The stereographic lens
+// (k 0.5) keeps shapes round everywhere (equal stretch both ways) and bends long lines instead.
+//   natural      stereographic, 90°: about what is in front of you; at the edges only 1.2× larger, round stays round
+//   wide         stereographic, 140°: most of the dome at once (as the share copies, k 0.5 at 136°)
+//   rectilinear  110°, the earlier default: a wide-angle photo, straight lines, stretched edges
+// (the owner, 2026-12-18: "no stretching in places where there shouldn't be … an accurate representation of how
+// this would look in an ideal dome")
+const LENSES = {natural: {k: 0.5, fov: 90, label: 'natural'}, wide: {k: 0.5, fov: 140, label: 'wide'}, rect: {k: 1, fov: 110, label: 'rectilinear'}};
+// (link options may sit in the query or after the film in the hash: ?stats=1#the-drift?t=60&lens=wide)
 const linkQ = new URLSearchParams([location.search.slice(1), location.hash.split('?')[1] || ''].join('&'));
-const view = {...VIEW, lens: +(linkQ.get('lens') ?? localStorage.getItem('dome-lens') ?? 1) === 0.5 ? 0.5 : 1};
-if (view.lens !== 1) view.fov = fovForLens({...VIEW, lens: 1}, view.lens);
+const lensName = n => LENSES[n] ? n : n === '1' ? 'rect' : n === '0.5' ? 'wide' : null;
+let lens = lensName(linkQ.get('lens')) || lensName(localStorage.getItem('dome-lens')) || 'natural';
+const view = {...VIEW, fov: LENSES[lens].fov, lens: LENSES[lens].k};
 const fovMax = () => view.lens < 1 ? 170 : 140;
 let seat = {...SEATS[0]};       // {row, x} or {centre: true}
 let film = null;                // the catalog entry (or a local file / ?src= film) being shown
@@ -238,16 +247,19 @@ function setSeat(s) {
   $('seat').value = preset ? preset.id : 'walk';
 }
 $('seat').onchange = e => { const s = SEATS.find(x => x.id === e.target.value); if (s) setSeat({...s}); };
-function resetView() { Object.assign(view, VIEW, {fov: fovForLens({...VIEW, lens: 1}, view.lens)}); }
-function setLens(k) {
-  view.fov = clamp(fovForLens(view, k), 30, k < 1 ? 170 : 140);
-  view.lens = k;
-  try { localStorage.setItem('dome-lens', String(k)); } catch {}
-  $('lens').textContent = 'Lens: ' + LENSES[k];
-  $('lens').setAttribute('aria-pressed', String(k !== 1));
+function resetView() { Object.assign(view, VIEW, {fov: LENSES[lens].fov, lens: LENSES[lens].k}); }
+// a preset sets the lens and the width; zooming changes the width from there
+function setLens(name) {
+  lens = name;
+  Object.assign(view, {fov: LENSES[name].fov, lens: LENSES[name].k});
+  try { localStorage.setItem('dome-lens', name); } catch {}
+  $('lens').value = name;
 }
-$('lens').onclick = () => setLens(view.lens === 1 ? 0.5 : 1);
-setLens(view.lens);
+// (a note restores the lens k it was made with, then its own width; the menu shows the preset nearest to it)
+const setLensK = (k, fov) => setLens(k === 1 ? 'rect' : fov < 115 ? 'natural' : 'wide');
+for (const [name, l] of Object.entries(LENSES)) $('lens').append(new Option('Lens: ' + l.label, name));
+$('lens').onchange = e => { setLens(e.target.value); e.target.blur(); };
+setLens(lens);
 $('reset').onclick = resetView;
 $('guides').onclick = () => setGuides(!guides);
 $('guides').setAttribute('aria-pressed', String(guides));
@@ -273,7 +285,7 @@ seek.addEventListener('input', () => { scrubbing = true; $('now').textContent = 
 seek.addEventListener('change', () => { scrubTo = null; player.seek(+seek.value); scrubbing = false; player.unlock(); });
 $('link').onclick = async () => {
   if (!film || film.local || film.id === 'url') { say('Links work for films in the list.', 2500); return; }
-  const url = location.origin + location.pathname + location.search + '#' + film.id + '?t=' + Math.floor(player.time) + (guides ? '' : '&guides=0') + (view.lens === 1 ? '' : '&lens=' + view.lens);
+  const url = location.origin + location.pathname + location.search + '#' + film.id + '?t=' + Math.floor(player.time) + (guides ? '' : '&guides=0') + (lens === 'natural' ? '' : '&lens=' + lens);
   history.replaceState(null, '', url);
   try { await navigator.clipboard.writeText(url); say('Link to ' + stamp(player.time) + ' copied.', 2500); }
   catch { say(url, 6000); }
@@ -313,13 +325,32 @@ function wake() {
 addEventListener('pointermove', e => { if (e.pointerType === 'mouse') wake(); });
 for (const el of [$('top'), $('bottom')]) el.addEventListener('pointerdown', wake);
 
+// ------------------------------------------------------------------ Hide UI (H or `, the button, &ui=0): only the
+// picture, for showing the film (the owner, 2026-12-18). H, ` or Esc, a tap (touch) or a long press brings the
+// controls back; the guides keep their own switch. The first time, a hint says how to get them back.
+let ui0 = true, stillTimer;
+function setUI(on) {
+  ui0 = on;
+  document.body.classList.toggle('noui', !on);
+  $('uihint').hidden = true;
+  if (!on && !localStorage.getItem('dome-uihint')) {
+    $('uihint').hidden = false;   // (restarts its fade)
+    try { localStorage.setItem('dome-uihint', '1'); } catch {}
+  }
+  if (on) wake(); else still();
+}
+function still() { clearTimeout(stillTimer); document.body.classList.remove('still'); stillTimer = setTimeout(() => document.body.classList.add('still'), 1500); }
+addEventListener('pointermove', () => { if (!ui0) still(); });
+$('hideui').onclick = () => setUI(false);
+if (linkQ.get('ui') === '0') setUI(false);
+
 // ------------------------------------------------------------------ looking around: drag, pinch, wheel, keys
 const pointers = new Map();
-let pinch = null, moved = 0;
+let pinch = null, moved = 0, downAt = 0;
 canvas.addEventListener('pointerdown', e => {
   try { canvas.setPointerCapture(e.pointerId); } catch {}
   pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
-  moved = 0;
+  moved = 0; downAt = performance.now();
   canvas.classList.add('dragging');
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
@@ -347,7 +378,9 @@ const up = e => {
   if (pointers.size < 2) pinch = null;
   if (!pointers.size) {
     canvas.classList.remove('dragging');
-    if (moved < 6) { if (document.body.classList.contains('idle') || e.pointerType !== 'mouse') wake(); else togglePlay(); }
+    const held = performance.now() - downAt > 600;
+    if (!ui0) { if (moved < 6 && (held || e.pointerType !== 'mouse')) setUI(true); else if (moved < 6) togglePlay(); }
+    else if (moved < 6 && !held) { if (document.body.classList.contains('idle') || e.pointerType !== 'mouse') wake(); else togglePlay(); }
   }
 };
 canvas.addEventListener('pointerup', up);
@@ -365,10 +398,12 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePlay(); }
   else if (k === 'f') toggleFull();
+  else if (k === 'h' || k === '`') setUI(!ui0);
+  else if (k === 'escape' && !ui0) setUI(true);
   else if (k === 'r' || k === 'home') resetView();
   else if (k === 'm') $('mute').click();
   else if (k === 'g') setGuides(!guides);
-  else if (k === 'k') $('lens').click();
+  else if (k === 'k') { const n = Object.keys(LENSES); setLens(n[(n.indexOf(lens) + 1) % n.length]); }
   else if (k === 'i') setStats(!stats);
   else if (k === '+' || k === '=') view.fov = clamp(view.fov / 1.1, 30, fovMax());
   else if (k === '-') view.fov = clamp(view.fov * 1.1, 30, fovMax());
@@ -414,6 +449,13 @@ function placeLabels(eye, tilt) {
 // (across the screen, at its centre and at its right edge); under 1 the master is magnified there, so softer.
 let stats = linkQ.get('stats') === '1', frames = 0, statT = 0, statQ = null;
 const dither = linkQ.get('dither') !== '0';   // (&dither=0: the A/B without it)
+// how much larger the screen draws a small thing at the screen's side edge than at its centre, radially (toward the
+// edge) and tangentially (along it): r = f·tan(kθ)/k, so dr/dθ = f·sec²(kθ) and r/sin θ = f·tan(kθ)/(k·sin θ).
+// Equal: shapes kept (the stereographic lens); unequal: circles drawn as ovals.
+function edgeStretch() {
+  const k = view.lens, th = Math.atan(k * (innerWidth / 2) / focalPx(view, Math.max(innerWidth, innerHeight))) / k;
+  return [1 / Math.cos(k * th) ** 2, th > 0 ? Math.tan(k * th) / (k * Math.sin(th)) : 1];
+}
 function setStats(on) {
   stats = on;
   $('stats').setAttribute('aria-pressed', String(on));
@@ -444,7 +486,8 @@ function showStats(now) {
     `video    ${vfps} fps${q ? `  ·  dropped ${q.droppedVideoFrames} of ${q.totalVideoFrames}` : ''}`,
     `canvas   ${canvas.width}×${canvas.height} px  (dpr ${Math.min(devicePixelRatio || 1, 2)})`,
     `source   ${S ? S + '×' + v.videoHeight : '–'} px  ·  segment ${player.i + 1}/${player.segs.length}${seg?.src ? '  ' + seg.src.split('/').pop().split('?')[0] : ''}`,
-    `view     fov ${view.fov.toFixed(0)}°  ·  lens ${LENSES[view.lens]}${dither ? '' : '  ·  no dither'}`,
+    `view     ${LENSES[lens].label}: lens k ${view.lens}, ${view.fov.toFixed(0)}° across${dither ? '' : '  ·  no dither'}`,
+    `stretch  at the side edge vs the centre: ×${edgeStretch()[0].toFixed(2)} toward the edge, ×${edgeStretch()[1].toFixed(2)} along it`,
     `master px per screen px  centre ${f2(sharpness(innerWidth / 2, innerHeight / 2, S))}  ·  edge ${f2(sharpness(innerWidth - 2, innerHeight / 2, S))}`,
   ].join('\n');
 }
@@ -475,7 +518,7 @@ function frame(now) {
 requestAnimationFrame(frame);
 // ------------------------------------------------------------------ review mode (review.js)
 var review = initReview({
-  film: () => film, player, view, canvas, say, zoom, setSeat, setLens,
+  film: () => film, player, view, canvas, say, zoom, setSeat, setLens: setLensK,
   seat: () => seat, guides: () => guides,
   dome: () => { const tilt = film?.tiltDegrees ?? 15; return {eye: eyeRelative(), radius: R, tilt}; },
   eyeWorld: () => { const c = domeCentre(film?.tiltDegrees ?? 15), e = eyeRelative(); return e.map((v, i) => v + c[i]); },

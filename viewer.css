@@ -108,4 +108,11 @@ input[type=range] { flex: 1; min-width: 60px; accent-color: #e9c46a; height: 28p
   background: #000000b8; color: #cfe3ff; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; white-space: pre; }
 body.reviewing #statsbox { left: 64px; }
 @media (max-width: 640px) { #statsbox { font-size: 9px; left: 6px; } body.reviewing #statsbox { left: 6px; } }
-#lens[aria-pressed="true"], #stats[aria-pressed="true"] { background: #e9c46a; color: #111; }
+#stats[aria-pressed="true"] { background: #e9c46a; color: #111; }
+
+/* Hide UI (H): only the picture (and the guides, if on); the cursor goes after a moment of stillness */
+body.noui .bar, body.noui #status, body.noui .tools, body.noui .notes, body.noui #statsbox { display: none !important; }
+body.noui.still, body.noui.still canvas, body.noui.still #marks { cursor: none; }
+#uihint { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); margin: 0; padding: 6px 12px; border-radius: 8px;
+  background: #000000a0; color: #ddd; font-size: 13px; pointer-events: none; animation: uihint 3.5s forwards; }
+@keyframes uihint { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }

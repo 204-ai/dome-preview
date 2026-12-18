@@ -104,7 +104,7 @@ export function initReview(api) {
     api.player.pause();
     api.player.seek((a.frame + 0.5) / FPS);
     const v = a.view;
-    if (v) { api.setLens(v.lens ?? 1); Object.assign(api.view, {yaw: v.yaw, pitch: v.pitch, fov: v.fov}); if (v.seat) api.setSeat({...v.seat}); }
+    if (v) { api.setLens(v.lens ?? 1, v.fov); Object.assign(api.view, {yaw: v.yaw, pitch: v.pitch, fov: v.fov}); if (v.seat) api.setSeat({...v.seat}); }
   }
   function touch(a) { a.updated = new Date().toISOString(); }
 
