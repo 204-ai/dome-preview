@@ -1,4 +1,4 @@
-import {createDome} from './dome.js';
+import {createDome, project} from './dome.js';
 import {R, ROWS, SEATS, domeCentre, seatEye, rowHalfWidth} from './venue.js';
 
 const $ = id => document.getElementById(id);
@@ -16,6 +16,9 @@ const VIEW = {yaw: 0, pitch: 24, fov: 110};
 const view = {...VIEW};
 let seat = {...SEATS[0]};       // {row, x} or {centre: true}
 let film = null;                // the catalog entry (or a local file / ?src= film) being shown
+// guides: on unless the link says guides=0 or the visitor turned them off last time
+const linkGuides = new URLSearchParams(location.hash.split('?')[1] || location.search).get('guides');
+let guides = linkGuides !== null ? linkGuides !== '0' : localStorage.getItem('dome-guides') !== '0';
 
 function eyeRelative() {
   const c = domeCentre(film?.tiltDegrees ?? 15);
@@ -124,6 +127,12 @@ poster.crossOrigin = 'anonymous';
 let posterShown = false;
 poster.onload = () => { if (dome && !posterShown) { dome.upload(poster); posterShown = true; } };
 
+function setGuides(on) {
+  guides = on;
+  try { localStorage.setItem('dome-guides', on ? '1' : '0'); } catch {}
+  $('guides').setAttribute('aria-pressed', String(on));
+}
+
 function parseHash() {
   const [id, q] = decodeURIComponent(location.hash.slice(1)).split('?');
   const t = Number(new URLSearchParams(q || '').get('t'));
@@ -214,6 +223,8 @@ function setSeat(s) {
 $('seat').onchange = e => { const s = SEATS.find(x => x.id === e.target.value); if (s) setSeat({...s}); };
 function resetView() { Object.assign(view, VIEW); }
 $('reset').onclick = resetView;
+$('guides').onclick = () => setGuides(!guides);
+$('guides').setAttribute('aria-pressed', String(guides));
 
 // ------------------------------------------------------------------ transport
 function togglePlay() {
@@ -229,7 +240,7 @@ seek.addEventListener('input', () => { scrubbing = true; $('now').textContent = 
 seek.addEventListener('change', () => { player.seek(+seek.value); scrubbing = false; player.unlock(); });
 $('link').onclick = async () => {
   if (!film || film.local || film.id === 'url') { say('Links work for films in the list.', 2500); return; }
-  const url = location.origin + location.pathname + location.search + '#' + film.id + '?t=' + Math.floor(player.time);
+  const url = location.origin + location.pathname + location.search + '#' + film.id + '?t=' + Math.floor(player.time) + (guides ? '' : '&guides=0');
   history.replaceState(null, '', url);
   try { await navigator.clipboard.writeText(url); say('Link to ' + stamp(player.time) + ' copied.', 2500); }
   catch { say(url, 6000); }
@@ -321,6 +332,7 @@ addEventListener('keydown', e => {
   else if (k === 'f') toggleFull();
   else if (k === 'r' || k === 'home') resetView();
   else if (k === 'm') $('mute').click();
+  else if (k === 'g') setGuides(!guides);
   else if (k === '+' || k === '=') view.fov = clamp(view.fov / 1.1, 30, 140);
   else if (k === '-') view.fov = clamp(view.fov * 1.1, 30, 140);
   else if (k.startsWith('arrow') || 'wasd'.includes(k) && k.length === 1) {
@@ -349,6 +361,17 @@ function step(dt) {
   }
 }
 
+// the FRONT and ZENITH words next to their marks (points on the dome, relative to the eye)
+function placeLabels(eye, tilt) {
+  const t = tilt * Math.PI / 180;
+  const marks = [['label-front', [0, Math.cos(t), -Math.sin(t)], 14], ['label-zenith', [0, Math.sin(t), Math.cos(t)], 12]];
+  for (const [id, dir, dy] of marks) {
+    const el = $(id), at = guides && project(dir.map((c, i) => c * R - eye[i]), view, innerWidth, innerHeight);
+    el.hidden = !at || at[0] < -50 || at[0] > innerWidth + 50 || at[1] < -50 || at[1] > innerHeight + 50;
+    if (!el.hidden) el.style.transform = `translate(${at[0].toFixed(1)}px, ${(at[1] + dy).toFixed(1)}px) translate(-50%, 0)`;
+  }
+}
+
 // ------------------------------------------------------------------ the frame loop
 let last = performance.now();
 function frame(now) {
@@ -362,11 +385,13 @@ function frame(now) {
       try { dome.upload(v); player.fresh = false; posterShown = true; }
       catch (e) { say('This video cannot be drawn (' + e.message + '). A ?src= link needs CORS headers.'); }
     }
-    dome.draw(view, {eye: eyeRelative(), radius: R, tilt: film?.tiltDegrees ?? 15});
+    const tilt = film?.tiltDegrees ?? 15, eye = eyeRelative();
+    dome.draw(view, {eye, radius: R, tilt, centreZ: domeCentre(tilt)[2], guides});
+    placeLabels(eye, tilt);
   }
   if (!v.paused && !scrubbing) { seek.value = player.time; $('now').textContent = stamp(player.time); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.dome = {view, player, get seat() { return seat; }, setSeat};  // for checking from the console
+window.dome = {view, player, get seat() { return seat; }, setSeat, get guides() { return guides; }, setGuides, get film() { return film; }};  // for checking from the console
 init();

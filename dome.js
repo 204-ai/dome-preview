@@ -1,8 +1,12 @@
 // The seat view: for every screen pixel, the ray from the visitor's eye meets the tilted dome shell, and the shell
 // point's direction from the dome's centre picks the master pixel (IMERSA master: equidistant fisheye, zenith at the
 // centre, front at the bottom). Below the dome's rim is the dark room. No lighting: the picture is the master.
+// With guides on, thin lines show the rim (spring line), 30° and 60° above it, the meridian through the front, the
+// zenith and a wedge at the front; under the rim a dim room (the floor, the raked rows, the dome's wall).
 //
 // World frame (metres): x = the audience's right, y = forward (toward the front of the dome), z = up.
+
+import {Y0, R, ROW_PITCH, RAKE} from './venue.js';
 
 const VERT = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }';
 const FRAG = `precision highp float;
@@ -13,21 +17,62 @@ uniform vec3 camR, camU, camF; // the head: right, up, forward
 uniform vec3 eye;             // the eye, relative to the dome's centre
 uniform float radius;
 uniform vec3 axis, front, right; // the dome: its zenith axis, the rim's front direction, the audience's right
+uniform float centreZ;        // the dome's centre above the floor
+uniform float guides;         // 1: draw the dome's lines and the room; 0: the bare seat view
+const float Y0 = ${Y0.toFixed(4)}, RISE = ${(ROW_PITCH * Math.tan(RAKE * Math.PI / 180)).toFixed(6)};
+const vec3 ROOM = vec3(6., 6., 7.) / 255.;
+
+// a line about one pixel wide where v == k
+float line(float v, float k) { return 1. - smoothstep(.6, 1.6, abs(v - k) / max(fwidth(v), 1e-6)); }
+
+// the dark room under the rim: floor, the raked rows' platforms (as in the venue) and the dome's wall
+vec3 room(vec3 w, float tWall) {
+  vec3 e = eye + vec3(0., 0., centreZ);
+  float best = tWall; float shade = .07;
+  if (w.z < 0.) { float t = -e.z / w.z; if (t < best) { best = t; shade = .085; } }
+  for (int i = 1; i < 10; i++) {
+    float fi = float(i), top = fi * RISE, yFront = -(Y0 + fi) + .15;
+    float hx = sqrt(max(0., (${R.toFixed(2)} - .8) * (${R.toFixed(2)} - .8) - (Y0 + fi) * (Y0 + fi))) - .3;
+    if (w.z < 0.) {  // the tread
+      float t = (top - e.z) / w.z; vec3 p = e + w * t;
+      if (t > 0. && t < best && p.y >= yFront - 1. && p.y <= yFront && abs(p.x) <= hx) { best = t; shade = .13 + .035 * mod(fi, 2.); }
+    }
+    if (abs(w.y) > 1e-5) {  // the riser, facing the front
+      float t = (yFront - e.y) / w.y; vec3 p = e + w * t;
+      if (t > 0. && t < best && p.z >= 0. && p.z <= top && abs(p.x) <= hx) { best = t; shade = .09; }
+    }
+  }
+  return vec3(shade) * vec3(1., 1., 1.08);
+}
+
 void main() {
   vec2 p = gl_FragCoord.xy - .5 * res;
   vec3 w = normalize(camR * p.x + camU * p.y + camF * focal);
-  vec3 col = vec3(6., 6., 7.) / 255.;
+  vec3 col = ROOM;
   float b = dot(w, eye);
   float disc = b * b - (dot(eye, eye) - radius * radius);
-  if (disc >= 0.) {
-    float t = -b + sqrt(disc);
-    vec3 d = (eye + w * t) / radius;
-    float s = dot(d, axis);
-    if (t > 0. && s >= 0.) {
-      float r = (1. - asin(min(s, 1.)) / 1.5707963268) * .5;
-      float az = atan(dot(d, right), dot(d, front));
-      col = texture2D(film, vec2(.5 + r * sin(az), .5 + r * cos(az))).rgb;
-    }
+  float t = -b + sqrt(max(disc, 0.));
+  vec3 d = (eye + w * t) / radius;
+  float s = dot(d, axis), sx = dot(d, right), sf = dot(d, front);
+  if (disc >= 0. && t > 0. && s >= 0.) {
+    float r = (1. - asin(min(s, 1.)) / 1.5707963268) * .5;
+    float az = atan(sx, sf);
+    col = texture2D(film, vec2(.5 + r * sin(az), .5 + r * cos(az))).rgb;
+  } else if (guides > .5) {
+    // under the spring line: the wall (a little lighter just below the rim) unless the floor or a row is nearer
+    col = room(w, disc >= 0. && t > 0. ? t : 1e9);
+    if (disc >= 0. && t > 0.) col += vec3(.07, .06, .045) * smoothstep(-.08, 0., s);
+  }
+  if (guides > .5 && disc >= 0. && t > 0.) {
+    float el = asin(clamp(s, -1., 1.)), az = atan(sx, sf);
+    float g = .22 * (line(s, .5) + line(s, .8660254));             // 30° and 60° above the rim
+    g += .22 * line(sx, 0.) * step(0., s);                          // the meridian through the front and the zenith
+    g += .3 * line(s, .99939) + .3 * line(sf, 0.) * step(.99756, s); // the zenith: a small ring and a cross
+    g += .45 * step(abs(az - .5235988 * floor(az / .5235988 + .5)), .006) * step(s, .035) * step(0., s); // ticks every 30° on the rim
+    float rim = line(s, 0.);
+    float arrow = step(0., el) * step(el, .07) * step(abs(az), el * .6);  // FRONT: a wedge standing on the rim
+    col = mix(col, vec3(.92, .94, 1.), min(g, 1.));
+    col = mix(col, vec3(1., .78, .38), min(.85 * rim + .8 * arrow, 1.));
   }
   gl_FragColor = vec4(col, 1.);
 }`;
@@ -35,8 +80,11 @@ void main() {
 export function createDome(canvas) {
   const gl = canvas.getContext('webgl', {alpha: false, antialias: false, preserveDrawingBuffer: true});
   if (!gl) return null;
+  // (fwidth for the guide lines; without the extension they are drawn a fixed width)
+  const derivatives = gl.getExtension('OES_standard_derivatives');
   const prog = gl.createProgram();
-  for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
+  const frag = (derivatives ? '#extension GL_OES_standard_derivatives : enable\n' : '#define fwidth(x) 0.002\n') + FRAG;
+  for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]]) {
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
@@ -57,25 +105,22 @@ export function createDome(canvas) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
-  const u = Object.fromEntries(['res', 'focal', 'camR', 'camU', 'camF', 'eye', 'radius', 'axis', 'front', 'right']
+  const u = Object.fromEntries(['res', 'focal', 'camR', 'camU', 'camF', 'eye', 'radius', 'axis', 'front', 'right', 'centreZ', 'guides']
     .map(n => [n, gl.getUniformLocation(prog, n)]));
 
   return {
     upload(source) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source); },
-    // view: {yaw, pitch, fov} in degrees (fov across the screen's longer side); dome: {eye, radius, tilt} (eye
-    // relative to the dome centre, metres; tilt in degrees)
+    // view: {yaw, pitch, fov} in degrees (fov across the screen's longer side); dome: {eye, radius, tilt, centreZ,
+    // guides} (eye relative to the dome centre, metres; tilt in degrees; centreZ: the centre above the floor)
     draw(view, dome) {
       const dpr = Math.min(devicePixelRatio || 1, 2);
       const w = Math.max(1, Math.min(3840, Math.round(canvas.clientWidth * dpr)));
       const h = Math.max(1, Math.round(w * canvas.clientHeight / Math.max(1, canvas.clientWidth)));
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       gl.viewport(0, 0, w, h);
-      const rad = Math.PI / 180, y = view.yaw * rad, p = view.pitch * rad, t = dome.tilt * rad;
-      const f = [Math.sin(y) * Math.cos(p), Math.cos(y) * Math.cos(p), Math.sin(p)];
-      const r = [Math.cos(y), -Math.sin(y), 0];
-      const up = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+      const {r, up, f} = headBasis(view), t = dome.tilt * Math.PI / 180;
       gl.uniform2f(u.res, w, h);
-      gl.uniform1f(u.focal, Math.max(w, h) / 2 / Math.tan(view.fov * rad / 2));
+      gl.uniform1f(u.focal, Math.max(w, h) / 2 / Math.tan(view.fov * Math.PI / 360));
       gl.uniform3fv(u.camR, r);
       gl.uniform3fv(u.camU, up);
       gl.uniform3fv(u.camF, f);
@@ -84,7 +129,27 @@ export function createDome(canvas) {
       gl.uniform3f(u.axis, 0, Math.sin(t), Math.cos(t));
       gl.uniform3f(u.front, 0, Math.cos(t), -Math.sin(t));
       gl.uniform3f(u.right, 1, 0, 0);
+      gl.uniform1f(u.centreZ, dome.centreZ);
+      gl.uniform1f(u.guides, dome.guides ? 1 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
   };
+}
+
+// the head's right, up and forward for a yaw and pitch (degrees; no roll), as in drift-seat-view.py
+export function headBasis(view) {
+  const rad = Math.PI / 180, y = view.yaw * rad, p = view.pitch * rad;
+  const f = [Math.sin(y) * Math.cos(p), Math.cos(y) * Math.cos(p), Math.sin(p)];
+  const r = [Math.cos(y), -Math.sin(y), 0];
+  const up = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+  return {r, up, f};
+}
+
+// where a point (relative to the eye, metres) lands on the screen, in CSS pixels; null behind the head
+export function project(v, view, width, height) {
+  const {r, up, f} = headBasis(view);
+  const z = v[0] * f[0] + v[1] * f[1] + v[2] * f[2];
+  if (z <= 0.05) return null;
+  const k = Math.max(width, height) / 2 / Math.tan(view.fov * Math.PI / 360) / z;
+  return [width / 2 + k * (v[0] * r[0] + v[1] * r[1] + v[2] * r[2]), height / 2 - k * (v[0] * up[0] + v[1] * up[1] + v[2] * up[2])];
 }

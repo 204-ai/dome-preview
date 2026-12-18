@@ -10,6 +10,10 @@ canvas.dragging { cursor: grabbing; }
   transition: opacity .4s; }
 .top { top: 0; padding-top: max(10px, env(safe-area-inset-top)); background: linear-gradient(#000b, #0000); }
 .bottom { bottom: 0; padding-bottom: max(12px, env(safe-area-inset-bottom)); background: linear-gradient(#0000, #000b); flex-wrap: nowrap; }
+#labels span { position: fixed; left: 0; top: 0; font-size: 11px; letter-spacing: .16em; font-weight: 600; color: #ffd27a;
+  opacity: .75; pointer-events: none; transform: translate(-50%, 0); white-space: nowrap; text-shadow: 0 0 4px #000; }
+#labels span[hidden] { display: none; }
+#guides[aria-pressed="false"] { opacity: .55; }
 body.idle .bar, body.idle #status { opacity: 0; pointer-events: none; }
 body.idle canvas { cursor: none; }
 .spacer { flex: 1; }

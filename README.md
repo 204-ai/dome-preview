@@ -3,7 +3,9 @@
 A small web viewer for fulldome films, seen from a seat in a Horizon 18 dome: an 18 m dome tilted 15° toward
 the front, 180° coverage, ten rows on a 20° rake. It opens in row 8, centre, looking ahead with the head
 tipped up 24°. Drag (or swipe) to look around, scroll or pinch to zoom, use the arrow keys to look and
-W A S D to walk along the rows.
+W A S D to walk along the rows. **Guides** (button or G, on by default) draw the
+dome's rim, rings 30° and 60° above it, the meridian through the front, the zenith, a FRONT wedge on the rim and,
+under the rim, a dim room with the raked rows. With guides off the picture is exactly the seat-view projection.
 
 Plain static files with no build step. GitHub Pages serves them from `main`.
 
@@ -18,7 +20,7 @@ Plain static files with no build step. GitHub Pages serves them from `main`.
 ## Links
 
 - `…/#<film-id>` opens a film from the catalog; `…/#<film-id>?t=95` starts at 1:35. The **Link** button copies
-  a link to the current moment.
+  a link to the current moment. Add `&guides=0` (or `&guides=1`) to set the guides for whoever opens the link.
 - `…/?src=<video-url>` plays any video URL. The server must send CORS headers, otherwise WebGL can't draw it.
   Add `&tilt=<degrees>` for a dome other than 15°.
 - **Open file…** (or drag a file onto the page) plays a master from your own disk. Nothing is uploaded.

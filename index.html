@@ -19,6 +19,7 @@
   <label class="pick"><span class="sr">Seat</span><select id="seat"></select></label>
   <span class="spacer"></span>
   <button id="open" title="Play a dome master from this device (nothing is uploaded)">Open file…</button>
+  <button id="guides" title="Show where the dome begins and ends and where its front is (G)" aria-pressed="true">Guides</button>
   <button id="reset" title="Face the front again (R)">Reset view</button>
   <button id="full" title="Fullscreen (F)">Fullscreen</button>
   <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v,.webm" hidden>
@@ -28,7 +29,7 @@
   <h1 id="title">Dome preview</h1>
   <p id="description"></p>
   <button id="go" class="go" disabled>▶ Play</button>
-  <p class="hint">Drag to look around · scroll or pinch to zoom · arrow keys, W A S D to walk · space to pause</p>
+  <p class="hint">Drag to look around · scroll or pinch to zoom · arrow keys, W A S D to walk · G for guides · space to pause</p>
 </div>
 
 <footer class="bar bottom" id="bottom">
@@ -40,6 +41,7 @@
   <button id="link" title="Copy a link to this moment">Link</button>
 </footer>
 <p id="status" role="status"></p>
+<div id="labels" aria-hidden="true"><span id="label-front">FRONT</span><span id="label-zenith">ZENITH</span></div>
 <div id="drop" class="drop" hidden>Drop a dome master to play it here</div>
 </body>
 </html>
