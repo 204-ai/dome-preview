@@ -33,9 +33,10 @@ const view = {...VIEW, fov: LENSES[lens].fov, lens: LENSES[lens].k};
 const fovMax = () => view.lens < 1 ? 170 : 140;
 let seat = {...SEATS[0]};       // {row, x} or {centre: true}
 let film = null;                // the catalog entry (or a local file / ?src= film) being shown
-// guides: on unless the link says guides=0 or the visitor turned them off last time
+// guides: off unless the link says guides=1 or the visitor turned them on last time (off by default since
+// 2026-12-18: the picture first, the rim and rows only when someone asks for them)
 const linkGuides = linkQ.get('guides');
-let guides = linkGuides !== null ? linkGuides !== '0' : localStorage.getItem('dome-guides') !== '0';
+let guides = linkGuides !== null ? linkGuides !== '0' : localStorage.getItem('dome-guides') === '1';
 
 function eyeRelative() {
   const c = domeCentre(film?.tiltDegrees ?? 15);

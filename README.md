@@ -3,7 +3,7 @@
 A small web viewer for fulldome films, seen from a seat in a Horizon 18 dome: an 18 m dome tilted 15° toward
 the front, 180° coverage, ten rows on a 20° rake. It opens in row 8, centre, looking ahead with the head
 tipped up 24°. Drag (or swipe) to look around, scroll or pinch to zoom, use the arrow keys to look and
-W A S D to walk along the rows. **Guides** (button or G, on by default) draw the
+W A S D to walk along the rows. **Guides** (button or G, off by default) draw the
 dome's rim, rings 30° and 60° above it, the meridian through the front, the zenith, a FRONT wedge on the rim and,
 under the rim, a dim room with the raked rows. With guides off the picture is exactly the seat-view projection.
 
