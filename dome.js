@@ -4,6 +4,12 @@
 // With guides on, thin lines show the rim (spring line), 30° and 60° above it, the meridian through the front, the
 // zenith and a wedge at the front; under the rim a dim room (the floor, the raked rows, the dome's wall).
 //
+// The lens maps the view onto the flat screen as drift-seat-view.py's --lens does: a point θ off the view's axis lands
+// at r = f·tan(k·θ)/k. k = 1 is the rectilinear view (straight lines straight; what a flat window onto the dome
+// shows), 0.5 the stereographic one (gentler edges: past ~110° wide the rectilinear view stretches its edges about
+// 3×, softening the picture there).
+// A last ±1-code triangular dither on the colour breaks up the 8-bit steps where the picture is magnified.
+//
 // World frame (metres): x = the audience's right, y = forward (toward the front of the dome), z = up.
 
 import {Y0, R, ROW_PITCH, RAKE} from './venue.js';
@@ -12,7 +18,9 @@ const VERT = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }';
 const FRAG = `precision highp float;
 uniform sampler2D film;
 uniform vec2 res;
-uniform float focal;          // pixels
+uniform float focal;          // pixels: r = focal·tan(lens·θ)/lens
+uniform float lens;           // k: 1 rectilinear … 0.5 stereographic
+uniform float dither;         // 1: ±1 code of triangular noise on the result
 uniform vec3 camR, camU, camF; // the head: right, up, forward
 uniform vec3 eye;             // the eye, relative to the dome's centre
 uniform float radius;
@@ -45,9 +53,14 @@ vec3 room(vec3 w, float tWall) {
   return vec3(shade) * vec3(1., 1., 1.08);
 }
 
+// interleaved gradient noise (Jimenez 2014): an even, blue-ish spread of thresholds over the screen
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
+
 void main() {
   vec2 p = gl_FragCoord.xy - .5 * res;
-  vec3 w = normalize(camR * p.x + camU * p.y + camF * focal);
+  float rho = length(p) / focal, th = atan(lens * rho) / lens;   // θ off the view's axis
+  vec2 q = rho > 0. ? p / length(p) * sin(th) : vec2(0.);
+  vec3 w = normalize(camR * q.x + camU * q.y + camF * cos(th));
   vec3 col = ROOM;
   float b = dot(w, eye);
   float disc = b * b - (dot(eye, eye) - radius * radius);
@@ -74,6 +87,7 @@ void main() {
     col = mix(col, vec3(.92, .94, 1.), min(g, 1.));
     col = mix(col, vec3(1., .78, .38), min(.85 * rim + .8 * arrow, 1.));
   }
+  col += dither * (ign(gl_FragCoord.xy) + ign(gl_FragCoord.xy + vec2(47., 17.)) - 1.) / 255.;
   gl_FragColor = vec4(col, 1.);
 }`;
 
@@ -105,13 +119,14 @@ export function createDome(canvas) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
-  const u = Object.fromEntries(['res', 'focal', 'camR', 'camU', 'camF', 'eye', 'radius', 'axis', 'front', 'right', 'centreZ', 'guides']
+  const u = Object.fromEntries(['res', 'focal', 'lens', 'dither', 'camR', 'camU', 'camF', 'eye', 'radius', 'axis', 'front', 'right', 'centreZ', 'guides']
     .map(n => [n, gl.getUniformLocation(prog, n)]));
 
   return {
     upload(source) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source); },
-    // view: {yaw, pitch, fov} in degrees (fov across the screen's longer side); dome: {eye, radius, tilt, centreZ,
-    // guides} (eye relative to the dome centre, metres; tilt in degrees; centreZ: the centre above the floor)
+    // view: {yaw, pitch, fov, lens} in degrees (fov across the screen's longer side; lens k as above, default 1);
+    // dome: {eye, radius, tilt, centreZ, guides, dither} (eye relative to the dome centre, metres; tilt in degrees;
+    // centreZ: the centre above the floor)
     draw(view, dome) {
       const dpr = Math.min(devicePixelRatio || 1, 2);
       const w = Math.max(1, Math.min(3840, Math.round(canvas.clientWidth * dpr)));
@@ -120,7 +135,9 @@ export function createDome(canvas) {
       gl.viewport(0, 0, w, h);
       const {r, up, f} = headBasis(view), t = dome.tilt * Math.PI / 180;
       gl.uniform2f(u.res, w, h);
-      gl.uniform1f(u.focal, Math.max(w, h) / 2 / Math.tan(view.fov * Math.PI / 360));
+      gl.uniform1f(u.focal, focalPx(view, Math.max(w, h)));
+      gl.uniform1f(u.lens, lensK(view));
+      gl.uniform1f(u.dither, dome.dither === false ? 0 : 1);
       gl.uniform3fv(u.camR, r);
       gl.uniform3fv(u.camU, up);
       gl.uniform3fv(u.camF, f);
@@ -136,6 +153,18 @@ export function createDome(canvas) {
   };
 }
 
+// the lens k of a view, and its focal length in pixels for a screen whose longer side is `size` px (fov spans it)
+export const lensK = view => Math.min(Math.max(view.lens ?? 1, 0.05), 1);
+export function focalPx(view, size) {
+  const k = lensK(view);
+  return size / 2 / (Math.tan(k * view.fov * Math.PI / 360) / k);
+}
+// the fov that keeps the picture's centre the same size when the lens changes from `view.lens` to k
+export function fovForLens(view, k) {
+  const r = Math.tan(lensK(view) * view.fov * Math.PI / 360) / lensK(view);
+  return 360 / Math.PI * Math.atan(k * r) / k;
+}
+
 // the head's right, up and forward for a yaw and pitch (degrees; no roll), as in drift-seat-view.py
 export function headBasis(view) {
   const rad = Math.PI / 180, y = view.yaw * rad, p = view.pitch * rad;
@@ -149,9 +178,11 @@ export function headBasis(view) {
 export function project(v, view, width, height) {
   const {r, up, f} = headBasis(view);
   const z = v[0] * f[0] + v[1] * f[1] + v[2] * f[2];
-  if (z <= 0.05) return null;
-  const k = Math.max(width, height) / 2 / Math.tan(view.fov * Math.PI / 360) / z;
-  return [width / 2 + k * (v[0] * r[0] + v[1] * r[1] + v[2] * r[2]), height / 2 - k * (v[0] * up[0] + v[1] * up[1] + v[2] * up[2])];
+  const x = v[0] * r[0] + v[1] * r[1] + v[2] * r[2], y = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+  const k = lensK(view), th = Math.atan2(Math.hypot(x, y), z);
+  if (k * th >= Math.PI / 2 - 0.05) return null;    // (behind the head, or past where the lens reaches)
+  const s = Math.hypot(x, y), rr = s > 0 ? focalPx(view, Math.max(width, height)) * Math.tan(k * th) / k / s : 0;
+  return [width / 2 + rr * x, height / 2 - rr * y];
 }
 
 // ------------------------------------------------------------------ dome coordinates for review marks
@@ -179,9 +210,10 @@ export function uvToDir(uv, tilt) {
 }
 // a screen point (CSS px in a width × height view) → the master UV the viewer shows there; dome: {eye, radius, tilt}
 export function screenToUV(x, y, view, dome, width, height) {
-  const {r, up, f} = headBasis(view), k = Math.max(width, height) / 2 / Math.tan(view.fov * Math.PI / 360);
-  const sx = x - width / 2, sy = height / 2 - y;
-  const w = [0, 1, 2].map(i => r[i] * sx + up[i] * sy + f[i] * k), n = Math.hypot(...w);
+  const {r, up, f} = headBasis(view), k = lensK(view);
+  const sx = x - width / 2, sy = height / 2 - y, s = Math.hypot(sx, sy);
+  const th = Math.atan(k * s / focalPx(view, Math.max(width, height))) / k, q = s > 0 ? Math.sin(th) / s : 0;
+  const w = [0, 1, 2].map(i => r[i] * sx * q + up[i] * sy * q + f[i] * Math.cos(th)), n = Math.hypot(...w);
   for (let i = 0; i < 3; i++) w[i] /= n;
   const e = dome.eye, b = dot(w, e), disc = b * b - (dot(e, e) - dome.radius * dome.radius);
   if (disc < 0) return null;

@@ -102,3 +102,10 @@ input[type=range] { flex: 1; min-width: 60px; accent-color: #e9c46a; height: 28p
   .tools hr { border-top: 0; border-left: 1px solid #ffffff25; margin: 0 2px; }
   .tools button { width: 32px; height: 30px; font-size: 14px; flex: none; }
 }
+
+/* the stats overlay (I) */
+#statsbox { position: fixed; left: 12px; top: 64px; z-index: 6; margin: 0; padding: 8px 10px; border-radius: 8px;
+  background: #000000b8; color: #cfe3ff; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; white-space: pre; }
+body.reviewing #statsbox { left: 64px; }
+@media (max-width: 640px) { #statsbox { font-size: 9px; left: 6px; } body.reviewing #statsbox { left: 6px; } }
+#lens[aria-pressed="true"], #stats[aria-pressed="true"] { background: #e9c46a; color: #111; }

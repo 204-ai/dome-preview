@@ -7,6 +7,13 @@ W A S D to walk along the rows. **Guides** (button or G, on by default) draw the
 dome's rim, rings 30° and 60° above it, the meridian through the front, the zenith, a FRONT wedge on the rim and,
 under the rim, a dim room with the raked rows. With guides off the picture is exactly the seat-view projection.
 
+**Lens** (button or K): *Flat* (the default) is the rectilinear view, a flat window onto the dome; straight lines
+stay straight, and past ~110° wide the edges are stretched and so softer. *Curved* is the stereographic view
+(`drift-seat-view.py --lens 0.5`, as the share copies were made): the centre stays the same size, the view gets
+wider and the edges stay sharp, and lines bend. **Stats** (button or I) shows the frame rates, dropped frames, the
+canvas and source sizes, the segment playing and how many master pixels one screen pixel spans at the centre and
+at the edge (under 1: magnified, softer).
+
 Plain static files with no build step. GitHub Pages serves them from `main`.
 
 - `index.html`, `viewer.css`, `viewer.js`: the page, the controls and the player (a film can be several
@@ -21,7 +28,9 @@ Plain static files with no build step. GitHub Pages serves them from `main`.
 ## Links
 
 - `…/#<film-id>` opens a film from the catalog; `…/#<film-id>?t=95` starts at 1:35. The **Link** button copies
-  a link to the current moment. Add `&guides=0` (or `&guides=1`) to set the guides for whoever opens the link.
+  a link to the current moment. Add `&guides=0` (or `&guides=1`) to set the guides for whoever opens the link,
+  `&lens=0.5` for the curved lens, `&stats=1` for the stats (`&dither=0` turns off the shader's ±1-code dither,
+  for comparisons).
 - `…/?src=<video-url>` plays any video URL. The server must send CORS headers, otherwise WebGL can't draw it.
   Add `&tilt=<degrees>` for a dome other than 15°.
 - **Open file…** (or drag a file onto the page) plays a master from your own disk. Nothing is uploaded.
@@ -93,6 +102,7 @@ several reviewers can be collected into one list.
     "view": {                                            // how the reviewer was looking when they made the note
       "yaw": 0, "pitch": 24, "fov": 110,                 // degrees; yaw 0 = the dome's front, + to the right;
                                                          // fov across the longer side of their screen
+      "lens": 1,                                         // 1 flat (rectilinear), 0.5 curved (stereographic)
       "tilt": 15, "guides": true,
       "seat": {"row": 8, "x": 0},                        // or {"centre": true}; x = metres right of the centre line
       "eye": [0, -5.9, 4.112]                            // metres: x right, y forward, z up from the floor under the

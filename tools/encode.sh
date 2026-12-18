@@ -2,7 +2,8 @@
 # Turn a fulldome master (square, equidistant, zenith at the centre, front at the bottom) into the web copy the
 # viewer plays: H.264 at SIZE², two-pass at a fixed average bitrate, cut into equal segments that each stay under
 # GitHub's 100 MB file limit. Every segment gets its own AAC track cut from the master's sound at the same frame,
-# so picture and sound stay in sync across the hand-over. Also writes a poster frame.
+# so picture and sound stay in sync across the hand-over. Also writes a poster frame. A keyframe every second
+# (-g 30 at 30 fps): a seek decodes at most a second of frames, and fetches less, before it shows one.
 #
 #   tools/encode.sh <master> <film-id> [size=2048] [video-kbit=6800] [poster-seconds=middle]
 #
@@ -30,7 +31,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
 vf="scale=$size:$size:flags=lanczos,format=yuv420p"
 x264=(-c:v libx264 -threads "$threads" -preset slow -profile:v high -level:v 5.1 -b:v "${vk}k"
-      -maxrate "$((vk * 4 / 3))k" -bufsize "$((vk * 8 / 3))k" -g 60
+      -maxrate "$((vk * 4 / 3))k" -bufsize "$((vk * 8 / 3))k" -g 30
       -force_key_frames "expr:gte(n,n_forced*$seg_frames)"
       -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv)
 ff -hwaccel videotoolbox -i "$src" -an -vf "$vf" "${x264[@]}" -pass 1 -passlogfile "$work/x264" -f mp4 /dev/null

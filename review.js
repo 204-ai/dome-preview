@@ -71,7 +71,7 @@ export function initReview(api) {
     if (!who) return null;
     const v = api.view, s = api.seat(), now = new Date().toISOString(), frame = frameNow();
     const a = {id: uid(), frame, time: +(api.player.time).toFixed(3), window: 0.5, holdUntil: null,
-      view: {yaw: +v.yaw.toFixed(2), pitch: +v.pitch.toFixed(2), fov: +v.fov.toFixed(2), tilt: api.dome().tilt, guides: api.guides(),
+      view: {yaw: +v.yaw.toFixed(2), pitch: +v.pitch.toFixed(2), fov: +v.fov.toFixed(2), lens: v.lens ?? 1, tilt: api.dome().tilt, guides: api.guides(),
         seat: s.centre ? {centre: true} : {row: +s.row.toFixed(3), x: +s.x.toFixed(3)}, eye: api.eyeWorld().map(c => +c.toFixed(3))},
       marks: [], comments: [{id: uid(), author: who, text: '', created: now, edited: now}],
       author: who, created: now, updated: now, resolved: false, hidden: false, thumb: null};
@@ -104,7 +104,7 @@ export function initReview(api) {
     api.player.pause();
     api.player.seek((a.frame + 0.5) / FPS);
     const v = a.view;
-    if (v) { Object.assign(api.view, {yaw: v.yaw, pitch: v.pitch, fov: v.fov}); if (v.seat) api.setSeat({...v.seat}); }
+    if (v) { api.setLens(v.lens ?? 1); Object.assign(api.view, {yaw: v.yaw, pitch: v.pitch, fov: v.fov}); if (v.seat) api.setSeat({...v.seat}); }
   }
   function touch(a) { a.updated = new Date().toISOString(); }
 
@@ -402,7 +402,7 @@ export function initReview(api) {
     const v = a.view && typeof a.view === 'object' ? a.view : null;
     return {id: a.id.slice(0, 64), frame: Math.round(num(a.frame, a.time * FPS)), time: num(a.time), window: num(a.window, 0.5),
       holdUntil: a.holdUntil == null ? null : num(a.holdUntil), marks, comments,
-      view: v && {yaw: num(v.yaw), pitch: num(v.pitch, 24), fov: num(v.fov, 110), tilt: num(v.tilt, 15), guides: !!v.guides,
+      view: v && {yaw: num(v.yaw), pitch: num(v.pitch, 24), fov: num(v.fov, 110), lens: num(v.lens, 1) === 0.5 ? 0.5 : 1, tilt: num(v.tilt, 15), guides: !!v.guides,
         seat: v.seat?.centre ? {centre: true} : {row: num(v.seat?.row, 8), x: num(v.seat?.x)}, eye: Array.isArray(v.eye) ? v.eye.slice(0, 3).map(c => num(c)) : null},
       author: str(a.author) || comments[0].author, created: str(a.created) || now, updated: str(a.updated) || now,
       resolved: !!a.resolved, hidden: !!a.hidden, thumb: str(a.thumb).startsWith('data:image/') ? a.thumb.slice(0, 60000) : null};

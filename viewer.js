@@ -1,4 +1,4 @@
-import {createDome, project} from './dome.js';
+import {createDome, project, screenToUV, focalPx, fovForLens} from './dome.js';
 import {R, ROWS, SEATS, domeCentre, seatEye, rowHalfWidth} from './venue.js';
 import {initReview, shortHash} from './review.js';
 
@@ -14,11 +14,18 @@ if (!dome) say('This browser cannot show the dome view (no WebGL).');
 
 // ------------------------------------------------------------------ the head and the seat
 const VIEW = {yaw: 0, pitch: 24, fov: 110};
-const view = {...VIEW};
+// the lens (see dome.js): 1 rectilinear, the default (a flat window onto the dome: what a seat sees, the edges
+// stretched); 0.5 curved (stereographic: the edges kept sharper, lines bend), as the share copies were made
+const LENSES = {1: 'Flat', 0.5: 'Curved'};
+// (link options may sit in the query or after the film in the hash: ?stats=1#the-drift?t=60&lens=0.5)
+const linkQ = new URLSearchParams([location.search.slice(1), location.hash.split('?')[1] || ''].join('&'));
+const view = {...VIEW, lens: +(linkQ.get('lens') ?? localStorage.getItem('dome-lens') ?? 1) === 0.5 ? 0.5 : 1};
+if (view.lens !== 1) view.fov = fovForLens({...VIEW, lens: 1}, view.lens);
+const fovMax = () => view.lens < 1 ? 170 : 140;
 let seat = {...SEATS[0]};       // {row, x} or {centre: true}
 let film = null;                // the catalog entry (or a local file / ?src= film) being shown
 // guides: on unless the link says guides=0 or the visitor turned them off last time
-const linkGuides = new URLSearchParams(location.hash.split('?')[1] || location.search).get('guides');
+const linkGuides = linkQ.get('guides');
 let guides = linkGuides !== null ? linkGuides !== '0' : localStorage.getItem('dome-guides') !== '0';
 
 function eyeRelative() {
@@ -67,8 +74,12 @@ const player = {
     if (v.readyState >= 1) at(); else { this.pending = local; v.addEventListener('loadedmetadata', at, {once: true}); }
     this.fresh = true;
     if (playing) this.play();
-    this.preload();
+    // (a standby still fetching some other segment would share the bandwidth with this seek: stop it; the next
+    // segment starts loading once this one shows its frame, in ready())
+    if (this.next !== -1 && this.next !== i + 1) { const s = this.standby; s.pause(); s.removeAttribute('src'); s.load(); this.next = -1; }
+    this.ready();
   },
+  ready() { const v = this.active; if (!v.seeking && v.readyState >= 3 && this.pending == null) this.preload(); },
   preload() {
     const n = this.i + 1;
     if (n >= this.segs.length || this.next === n) return;
@@ -93,11 +104,12 @@ const player = {
   },
   pause() { this.active.pause(); },
   get paused() { return this.active.paused; },
-  seek(t) {
+  // fast: the nearest keyframe will do (while scrubbing, where the browser can: Safari, Firefox)
+  seek(t, fast = false) {
     t = clamp(t, 0, isFinite(this.duration) ? this.duration - 0.05 : t);
-    const j = this.segAt(t), playing = !this.paused;
+    const j = this.segAt(t), playing = !this.paused, v = this.active;
     this.ended = false;
-    if (j === this.i) { this.active.currentTime = t - this.segs[j].start; this.fresh = true; }
+    if (j === this.i) { if (fast && v.fastSeek && v.readyState >= 1) v.fastSeek(t - this.segs[j].start); else v.currentTime = t - this.segs[j].start; this.fresh = true; }
     else this.show(j, t - this.segs[j].start, playing);
   },
   // the hand-over: a frame before the end of a segment the waiting element takes over
@@ -226,7 +238,16 @@ function setSeat(s) {
   $('seat').value = preset ? preset.id : 'walk';
 }
 $('seat').onchange = e => { const s = SEATS.find(x => x.id === e.target.value); if (s) setSeat({...s}); };
-function resetView() { Object.assign(view, VIEW); }
+function resetView() { Object.assign(view, VIEW, {fov: fovForLens({...VIEW, lens: 1}, view.lens)}); }
+function setLens(k) {
+  view.fov = clamp(fovForLens(view, k), 30, k < 1 ? 170 : 140);
+  view.lens = k;
+  try { localStorage.setItem('dome-lens', String(k)); } catch {}
+  $('lens').textContent = 'Lens: ' + LENSES[k];
+  $('lens').setAttribute('aria-pressed', String(k !== 1));
+}
+$('lens').onclick = () => setLens(view.lens === 1 ? 0.5 : 1);
+setLens(view.lens);
 $('reset').onclick = resetView;
 $('guides').onclick = () => setGuides(!guides);
 $('guides').setAttribute('aria-pressed', String(guides));
@@ -240,12 +261,19 @@ function togglePlay() {
 $('go').onclick = () => { $('start').hidden = true; togglePlay(); canvas.focus(); };
 $('play').onclick = togglePlay;
 $('mute').onclick = () => { player.setMuted(!player.muted); ui(); };
-let scrubbing = false;
-seek.addEventListener('input', () => { scrubbing = true; $('now').textContent = stamp(+seek.value); });
-seek.addEventListener('change', () => { player.seek(+seek.value); scrubbing = false; player.unlock(); });
+// scrubbing shows the frames as the thumb moves: one seek at a time, the newest position next (a seek per input
+// event would cancel each other and show nothing until the thumb stops)
+let scrubbing = false, scrubTo = null;
+function scrubStep() {
+  if (scrubTo == null || player.active.seeking || player.pending != null) return;
+  const t = scrubTo; scrubTo = null;
+  player.seek(t, true);
+}
+seek.addEventListener('input', () => { scrubbing = true; $('now').textContent = stamp(+seek.value); scrubTo = +seek.value; scrubStep(); });
+seek.addEventListener('change', () => { scrubTo = null; player.seek(+seek.value); scrubbing = false; player.unlock(); });
 $('link').onclick = async () => {
   if (!film || film.local || film.id === 'url') { say('Links work for films in the list.', 2500); return; }
-  const url = location.origin + location.pathname + location.search + '#' + film.id + '?t=' + Math.floor(player.time) + (guides ? '' : '&guides=0');
+  const url = location.origin + location.pathname + location.search + '#' + film.id + '?t=' + Math.floor(player.time) + (guides ? '' : '&guides=0') + (view.lens === 1 ? '' : '&lens=' + view.lens);
   history.replaceState(null, '', url);
   try { await navigator.clipboard.writeText(url); say('Link to ' + stamp(player.time) + ' copied.', 2500); }
   catch { say(url, 6000); }
@@ -270,7 +298,8 @@ function ui() {
   if (p) wake();
 }
 for (const v of player.v) for (const ev of ['play', 'pause', 'loadedmetadata', 'durationchange', 'seeked']) v.addEventListener(ev, ui);
-for (const v of player.v) v.addEventListener('seeked', () => { if (v === player.active) player.fresh = true; });
+for (const v of player.v) v.addEventListener('seeked', () => { if (v === player.active) { player.fresh = true; scrubStep(); } });
+for (const v of player.v) for (const ev of ['canplay', 'seeked', 'playing']) v.addEventListener(ev, () => { if (v === player.active) player.ready(); });
 // (the frame loop does the hand-over; this covers a hidden tab, where the loop sleeps but the sound plays on)
 for (const v of player.v) v.addEventListener('ended', () => { if (v === player.active) player.tick(); });
 
@@ -305,12 +334,12 @@ canvas.addEventListener('pointermove', e => {
   moved += Math.abs(dx) + Math.abs(dy);
   if (pointers.size === 1) {
     // the picture follows the finger: degrees per pixel at the screen's centre
-    const k = Math.atan(Math.tan(view.fov * Math.PI / 360) / (Math.max(innerWidth, innerHeight) / 2)) * 180 / Math.PI;
+    const k = 180 / Math.PI / focalPx(view, Math.max(innerWidth, innerHeight));
     view.yaw -= dx * k;
     view.pitch = clamp(view.pitch + dy * k, -85, 89);
   } else if (pointers.size === 2 && pinch) {
     const [a, b] = [...pointers.values()];
-    view.fov = clamp(pinch.fov * pinch.d / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), 30, 140);
+    view.fov = clamp(pinch.fov * pinch.d / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), 30, fovMax());
   }
 });
 const up = e => {
@@ -323,12 +352,12 @@ const up = e => {
 };
 canvas.addEventListener('pointerup', up);
 canvas.addEventListener('pointercancel', up);
-const zoom = dy => { view.fov = clamp(view.fov * Math.exp(dy * 0.0015), 30, 140); };
+const zoom = dy => { view.fov = clamp(view.fov * Math.exp(dy * 0.0015), 30, fovMax()); };
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY); }, {passive: false});
 // (Safari's trackpad pinch; on touch screens the two pointers above do it)
 let gestureFov = 0;
 addEventListener('gesturestart', e => { e.preventDefault(); gestureFov = view.fov; });
-addEventListener('gesturechange', e => { e.preventDefault(); if (pointers.size < 2 && gestureFov) view.fov = clamp(gestureFov / e.scale, 30, 140); });
+addEventListener('gesturechange', e => { e.preventDefault(); if (pointers.size < 2 && gestureFov) view.fov = clamp(gestureFov / e.scale, 30, fovMax()); });
 
 const keys = new Set();
 addEventListener('keydown', e => {
@@ -339,8 +368,10 @@ addEventListener('keydown', e => {
   else if (k === 'r' || k === 'home') resetView();
   else if (k === 'm') $('mute').click();
   else if (k === 'g') setGuides(!guides);
-  else if (k === '+' || k === '=') view.fov = clamp(view.fov / 1.1, 30, 140);
-  else if (k === '-') view.fov = clamp(view.fov * 1.1, 30, 140);
+  else if (k === 'k') $('lens').click();
+  else if (k === 'i') setStats(!stats);
+  else if (k === '+' || k === '=') view.fov = clamp(view.fov / 1.1, 30, fovMax());
+  else if (k === '-') view.fov = clamp(view.fov * 1.1, 30, fovMax());
   else if (k.startsWith('arrow') || 'wasd'.includes(k) && k.length === 1) {
     if (e.target.type === 'range' && k.startsWith('arrow')) return;
     keys.add(k); e.preventDefault();
@@ -378,11 +409,53 @@ function placeLabels(eye, tilt) {
   }
 }
 
+// ------------------------------------------------------------------ the stats overlay (I, or &stats=1 in the link):
+// is it smooth, is it sharp. "master px per screen px": how many of the master's pixels one screen pixel spans
+// (across the screen, at its centre and at its right edge); under 1 the master is magnified there, so softer.
+let stats = linkQ.get('stats') === '1', frames = 0, statT = 0, statQ = null;
+const dither = linkQ.get('dither') !== '0';   // (&dither=0: the A/B without it)
+function setStats(on) {
+  stats = on;
+  $('stats').setAttribute('aria-pressed', String(on));
+  $('statsbox').hidden = !on;
+  statQ = null;
+}
+$('stats').onclick = () => setStats(!stats);
+setStats(stats);
+function sharpness(x, y, S) {
+  const d = {eye: eyeRelative(), radius: R, tilt: film?.tiltDegrees ?? 15}, h = 0.5;
+  const a = screenToUV(x - h, y, view, d, innerWidth, innerHeight), b = screenToUV(x + h, y, view, d, innerWidth, innerHeight);
+  return a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) * S / (2 * h * Math.min(devicePixelRatio || 1, 2)) : NaN;
+}
+function showStats(now) {
+  frames++;
+  if (now - statT < 500) return;
+  const v = player.active, q = v.getVideoPlaybackQuality?.();
+  const vt = q ? {n: q.totalVideoFrames, d: q.droppedVideoFrames, t: now, v} : null;
+  let vfps = '–';
+  if (vt && statQ && statQ.v === v && !v.paused) vfps = ((vt.n - statQ.n) / ((now - statQ.t) / 1000)).toFixed(1);
+  const fps = frames / ((now - statT) / 1000);
+  frames = 0; statT = now; statQ = vt;
+  const S = v.videoWidth || 0, f2 = n => isFinite(n) ? n.toFixed(2) : '–';
+  const seg = player.segs[player.i];
+  $('statsbox').style.top = $('top').getBoundingClientRect().bottom + 8 + 'px';   // (under the top bar, however it wraps)
+  $('statsbox').textContent = [
+    `render   ${fps.toFixed(0)} fps`,
+    `video    ${vfps} fps${q ? `  ·  dropped ${q.droppedVideoFrames} of ${q.totalVideoFrames}` : ''}`,
+    `canvas   ${canvas.width}×${canvas.height} px  (dpr ${Math.min(devicePixelRatio || 1, 2)})`,
+    `source   ${S ? S + '×' + v.videoHeight : '–'} px  ·  segment ${player.i + 1}/${player.segs.length}${seg?.src ? '  ' + seg.src.split('/').pop().split('?')[0] : ''}`,
+    `view     fov ${view.fov.toFixed(0)}°  ·  lens ${LENSES[view.lens]}${dither ? '' : '  ·  no dither'}`,
+    `master px per screen px  centre ${f2(sharpness(innerWidth / 2, innerHeight / 2, S))}  ·  edge ${f2(sharpness(innerWidth - 2, innerHeight / 2, S))}`,
+  ].join('\n');
+}
+
 // ------------------------------------------------------------------ the frame loop
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  scrubStep();
+  if (stats) showStats(now);
   step(dt);
   player.tick();
   const v = player.active;
@@ -392,7 +465,7 @@ function frame(now) {
       catch (e) { say('This video cannot be drawn (' + e.message + '). A ?src= link needs CORS headers.'); }
     }
     const tilt = film?.tiltDegrees ?? 15, eye = eyeRelative();
-    dome.draw(view, {eye, radius: R, tilt, centreZ: domeCentre(tilt)[2], guides});
+    dome.draw(view, {eye, radius: R, tilt, centreZ: domeCentre(tilt)[2], guides, dither});
     placeLabels(eye, tilt);
   }
   review?.render();
@@ -402,7 +475,7 @@ function frame(now) {
 requestAnimationFrame(frame);
 // ------------------------------------------------------------------ review mode (review.js)
 var review = initReview({
-  film: () => film, player, view, canvas, say, zoom, setSeat,
+  film: () => film, player, view, canvas, say, zoom, setSeat, setLens,
   seat: () => seat, guides: () => guides,
   dome: () => { const tilt = film?.tiltDegrees ?? 15; return {eye: eyeRelative(), radius: R, tilt}; },
   eyeWorld: () => { const c = domeCentre(film?.tiltDegrees ?? 15), e = eyeRelative(); return e.map((v, i) => v + c[i]); },
