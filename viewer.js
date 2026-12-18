@@ -1,5 +1,6 @@
 import {createDome, project} from './dome.js';
 import {R, ROWS, SEATS, domeCentre, seatEye, rowHalfWidth} from './venue.js';
+import {initReview, shortHash} from './review.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('view'), seek = $('seek'), status = $('status');
@@ -141,6 +142,8 @@ function parseHash() {
 
 function openFilm(f, t = 0) {
   film = {tiltDegrees: 15, ...f};
+  // the notes belong to this version of the film: its "version", else a hash of what it plays
+  film.version ||= shortHash(JSON.stringify(film.segments || film.src));
   document.title = film.title + ' · Dome preview';
   $('title').textContent = film.title;
   $('description').textContent = film.description || '';
@@ -152,6 +155,7 @@ function openFilm(f, t = 0) {
   if (film.poster) poster.src = film.poster; else if (dome) dome.upload(blank());
   const segs = film.segments || [{src: film.src, start: 0, duration: film.duration ?? NaN}];
   player.load(segs, t);
+  review?.filmChanged();
   if (t) say('Starts at ' + stamp(t), 3000);
   ui();
 }
@@ -162,7 +166,8 @@ function fromFile(file) {
   if (film?.local) URL.revokeObjectURL(film.src);
   history.replaceState(null, '', location.pathname);
   addLocalOption(file.name);
-  openFilm({id: 'local', local: true, title: file.name, src: URL.createObjectURL(file), description: 'From this device: nothing is uploaded.'});
+  openFilm({id: 'local', local: true, title: file.name, src: URL.createObjectURL(file), version: shortHash([file.name, file.size, file.lastModified].join('|')),
+    description: 'From this device: nothing is uploaded.'});
 }
 function addLocalOption(name) {
   let o = $('film').querySelector('option[value="local"]');
@@ -260,7 +265,7 @@ function ui() {
   $('play').setAttribute('aria-label', p ? 'Play' : 'Pause');
   $('mute').textContent = player.muted ? '🔇' : '🔊';
   const d = player.duration;
-  if (isFinite(d)) { seek.max = d; $('dur').textContent = stamp(d); }
+  if (isFinite(d)) { if (+seek.max !== d) { seek.max = d; review?.timeline(); } $('dur').textContent = stamp(d); }
   if (!scrubbing) { seek.value = player.time; $('now').textContent = stamp(player.time); }
   if (p) wake();
 }
@@ -318,7 +323,8 @@ const up = e => {
 };
 canvas.addEventListener('pointerup', up);
 canvas.addEventListener('pointercancel', up);
-canvas.addEventListener('wheel', e => { e.preventDefault(); view.fov = clamp(view.fov * Math.exp(e.deltaY * 0.0015), 30, 140); }, {passive: false});
+const zoom = dy => { view.fov = clamp(view.fov * Math.exp(dy * 0.0015), 30, 140); };
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY); }, {passive: false});
 // (Safari's trackpad pinch; on touch screens the two pointers above do it)
 let gestureFov = 0;
 addEventListener('gesturestart', e => { e.preventDefault(); gestureFov = view.fov; });
@@ -326,7 +332,7 @@ addEventListener('gesturechange', e => { e.preventDefault(); if (pointers.size <
 
 const keys = new Set();
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.metaKey || e.ctrlKey) return;
+  if (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.metaKey || e.ctrlKey) return;
   const k = e.key.toLowerCase();
   if (k === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePlay(); }
   else if (k === 'f') toggleFull();
@@ -389,9 +395,17 @@ function frame(now) {
     dome.draw(view, {eye, radius: R, tilt, centreZ: domeCentre(tilt)[2], guides});
     placeLabels(eye, tilt);
   }
+  review?.render();
   if (!v.paused && !scrubbing) { seek.value = player.time; $('now').textContent = stamp(player.time); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.dome = {view, player, get seat() { return seat; }, setSeat, get guides() { return guides; }, setGuides, get film() { return film; }};  // for checking from the console
+// ------------------------------------------------------------------ review mode (review.js)
+var review = initReview({
+  film: () => film, player, view, canvas, say, zoom, setSeat,
+  seat: () => seat, guides: () => guides,
+  dome: () => { const tilt = film?.tiltDegrees ?? 15; return {eye: eyeRelative(), radius: R, tilt}; },
+  eyeWorld: () => { const c = domeCentre(film?.tiltDegrees ?? 15), e = eyeRelative(); return e.map((v, i) => v + c[i]); },
+});
+window.dome = {view, player, review, get seat() { return seat; }, setSeat, get guides() { return guides; }, setGuides, get film() { return film; }};  // for checking from the console
 init();

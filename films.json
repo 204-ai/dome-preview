@@ -2,6 +2,7 @@
   {
     "id": "the-drift",
     "title": "The Drift",
+    "version": "3366e24",
     "description": "The current cut, 12:50. A 2048² web copy of the dome master.",
     "tiltDegrees": 15,
     "poster": "films/the-drift/poster.jpg",

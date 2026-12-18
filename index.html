@@ -13,12 +13,14 @@
 </head>
 <body>
 <canvas id="view" tabindex="0" aria-label="Dome view. Drag or use the arrow keys to look around, scroll or pinch to zoom, W A S D to walk."></canvas>
+<canvas id="marks" aria-hidden="true"></canvas>
 
 <header class="bar top" id="top">
   <label class="pick"><span class="sr">Film</span><select id="film"></select></label>
   <label class="pick"><span class="sr">Seat</span><select id="seat"></select></label>
   <span class="spacer"></span>
   <button id="open" title="Play a dome master from this device (nothing is uploaded)">Open file…</button>
+  <button id="review" title="Review: draw and comment on frames (C)" aria-pressed="false">Review</button>
   <button id="guides" title="Show where the dome begins and ends and where its front is (G)" aria-pressed="true">Guides</button>
   <button id="reset" title="Face the front again (R)">Reset view</button>
   <button id="full" title="Fullscreen (F)">Fullscreen</button>
@@ -29,18 +31,26 @@
   <h1 id="title">Dome preview</h1>
   <p id="description"></p>
   <button id="go" class="go" disabled>▶ Play</button>
-  <p class="hint">Drag to look around · scroll or pinch to zoom · arrow keys, W A S D to walk · G for guides · space to pause</p>
+  <p class="hint">Drag to look around · scroll or pinch to zoom · arrow keys, W A S D to walk · G for guides · C to review and annotate · space to pause</p>
 </div>
 
 <footer class="bar bottom" id="bottom">
   <button id="play" class="icon" aria-label="Play">▶</button>
   <output id="now">0:00</output>
-  <input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position in the film">
+  <span class="seekwrap"><input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position in the film"><span id="ticks"></span></span>
   <output id="dur">0:00</output>
   <button id="mute" class="icon" aria-label="Mute">🔊</button>
   <button id="link" title="Copy a link to this moment">Link</button>
 </footer>
 <p id="status" role="status"></p>
+<nav id="tools" class="tools" hidden aria-label="Review tools"></nav>
+<aside id="notes" class="notes" hidden aria-label="Notes">
+  <header><div><b>Notes</b> <small id="notes-version"></small></div><button id="notes-close" aria-label="Close the notes">×</button></header>
+  <div class="row"><button id="notes-name" title="Your name on your notes"></button><span class="spacer"></span>
+    <button id="notes-import" title="Add notes from a JSON file (merged by id)">Import</button><button id="notes-export" title="Save these notes as a JSON file">Export</button></div>
+  <div id="notes-list"></div>
+  <input id="notes-file" type="file" accept="application/json,.json" hidden>
+</aside>
 <div id="labels" aria-hidden="true"><span id="label-front">FRONT</span><span id="label-zenith">ZENITH</span></div>
 <div id="drop" class="drop" hidden>Drop a dome master to play it here</div>
 </body>

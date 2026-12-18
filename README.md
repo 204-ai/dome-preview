@@ -14,6 +14,7 @@ Plain static files with no build step. GitHub Pages serves them from `main`.
 - `dome.js`: the projection, one fragment shader. Each screen pixel's ray from the eye meets the tilted dome
   shell; that point's direction from the dome's centre picks the master pixel.
 - `venue.js`: the theatre's geometry and the seat presets
+- `review.js`: review mode (notes, marks, the notes list, export and import)
 - `films.json`: the catalog
 - `tools/encode.sh`: turns a dome master into the web copy
 
@@ -64,3 +65,59 @@ Square, equidistant (angular) fisheye, zenith in the centre, the front of the do
 
 The script uses ffmpeg at `nice -n 10` with 8 threads (`THREADS=…` changes that) and decodes with
 VideoToolbox, so it expects macOS.
+
+## Review mode: notes on frames
+
+**Review** (or C) pauses the film and opens the tools and the notes list. Draw on the picture with the pen, arrow,
+rectangle, ellipse or text tool (keys 1–7: look, select, pen, arrow, rectangle, ellipse, text); each drawing
+starts a note on the current frame, or adds to the selected note when it is on the same frame. **+** (N) adds a
+note without marks, about whatever is in view. Every note has a comment, replies, resolve, hide, delete, how long
+its marks show (this frame, ±0.5 s, ±2 s, or held up to a later time), and a thumbnail. Click a note (or its dot on
+the scrub bar) to jump to its frame with its seat and view. Select (2) moves a mark; Delete removes it;
+⌘Z / ⇧⌘Z undo and redo; `,` and `.` step a frame. The name asked for once is kept in the browser.
+
+Notes are saved in the browser (localStorage) under the film's id and `version` (from `films.json`, otherwise a
+hash of the film's files), so a new cut starts with an empty list. **Export** saves them as
+`<film>_<version>_notes.json`; **Import** merges such files by note id (comments merge by id too), so files from
+several reviewers can be collected into one list.
+
+### The notes file (schema 1)
+
+```js
+{
+  "schema": 1, "film": "the-drift", "title": "The Drift", "version": "3366e24", "fps": 30,
+  "exported": "2026-12-18T16:00:00.000Z", "authors": ["…"],
+  "annotations": [{
+    "id": "…", "frame": 18000, "time": 600.0,          // frame = floor(time · fps)
+    "window": 0.5, "holdUntil": null,                    // marks show within ±window s, or from time to holdUntil
+    "view": {                                            // how the reviewer was looking when they made the note
+      "yaw": 0, "pitch": 24, "fov": 110,                 // degrees; yaw 0 = the dome's front, + to the right;
+                                                         // fov across the longer side of their screen
+      "tilt": 15, "guides": true,
+      "seat": {"row": 8, "x": 0},                        // or {"centre": true}; x = metres right of the centre line
+      "eye": [0, -5.9, 4.112]                            // metres: x right, y forward, z up from the floor under the
+    },                                                   // dome's centre
+    "marks": [{
+      "id": "…", "type": "pen|arrow|rect|ellipse|text", "color": "#ff4d4d", "width": 4,   // width in screen px
+      "text": "…", "size": 20,                           // text only
+      "points": [[u, v], …]                              // master UV (below)
+    }],
+    "comments": [{"id": "…", "author": "…", "text": "…", "created": "ISO time", "edited": "ISO time"}],
+    "author": "…", "created": "…", "updated": "…", "resolved": false, "hidden": false,
+    "thumb": "data:image/jpeg;base64,…"                  // 160 px wide snapshot of the view with the marks
+  }]
+}
+```
+
+**Mark points are master UV**, independent of seat and view: `u, v` in [0, 1] across the square master, `v` down,
+the dome's front at the bottom; on an S² master the point is pixel `(u·S, v·S)`. Shapes are stored as points along
+their outline (about every 6 screen px), an arrow as its shaft (the head is drawn at the last point), text as one
+point at the left end of its baseline. In dome terms, with `r = hypot(u − ½, v − ½)`:
+
+- elevation above the spring line `el = 90° · (1 − 2r)` (negative: below the rim, in the room, off the master)
+- azimuth from the front toward the audience's right `az = atan2(u − ½, v − ½)`
+- the direction from the dome's centre is `cos el · (sin az · right + cos az · front) + sin el · axis`, where for a dome
+  tilted `tilt` toward the front `axis = (0, sin tilt, cos tilt)`, `front = (0, cos tilt, −sin tilt)`,
+  `right = (1, 0, 0)`.
+
+To draw a note on a dome frame, draw each mark's points at `(u·S, v·S)` on the master.

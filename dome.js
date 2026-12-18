@@ -153,3 +153,43 @@ export function project(v, view, width, height) {
   const k = Math.max(width, height) / 2 / Math.tan(view.fov * Math.PI / 360) / z;
   return [width / 2 + k * (v[0] * r[0] + v[1] * r[1] + v[2] * r[2]), height / 2 - k * (v[0] * up[0] + v[1] * up[1] + v[2] * up[2])];
 }
+
+// ------------------------------------------------------------------ dome coordinates for review marks
+// A mark is kept as master UV: u, v in [0, 1] across the square master (v down; the front at the bottom), the same
+// mapping the shader samples with. u, v → master pixel: (u·S, v·S) for an S² master. Points under the spring line
+// (seen in the room) land outside the master's circle (r > 0.5).
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function domeAxes(tilt) {
+  const t = tilt * Math.PI / 180;
+  return {axis: [0, Math.sin(t), Math.cos(t)], front: [0, Math.cos(t), -Math.sin(t)], right: [1, 0, 0]};
+}
+// a direction from the dome's centre → master UV
+export function dirToUV(d, tilt) {
+  const {axis, front, right} = domeAxes(tilt);
+  const el = Math.asin(Math.max(-1, Math.min(1, dot(d, axis)))), az = Math.atan2(dot(d, right), dot(d, front));
+  const r = (1 - el / (Math.PI / 2)) / 2;
+  return [0.5 + r * Math.sin(az), 0.5 + r * Math.cos(az)];
+}
+// master UV → a unit direction from the dome's centre
+export function uvToDir(uv, tilt) {
+  const {axis, front, right} = domeAxes(tilt);
+  const dx = uv[0] - 0.5, dy = uv[1] - 0.5, el = (1 - 2 * Math.hypot(dx, dy)) * Math.PI / 2, az = Math.atan2(dx, dy);
+  const c = Math.cos(el), s = Math.sin(el), sa = Math.sin(az), ca = Math.cos(az);
+  return [0, 1, 2].map(i => c * (sa * right[i] + ca * front[i]) + s * axis[i]);
+}
+// a screen point (CSS px in a width × height view) → the master UV the viewer shows there; dome: {eye, radius, tilt}
+export function screenToUV(x, y, view, dome, width, height) {
+  const {r, up, f} = headBasis(view), k = Math.max(width, height) / 2 / Math.tan(view.fov * Math.PI / 360);
+  const sx = x - width / 2, sy = height / 2 - y;
+  const w = [0, 1, 2].map(i => r[i] * sx + up[i] * sy + f[i] * k), n = Math.hypot(...w);
+  for (let i = 0; i < 3; i++) w[i] /= n;
+  const e = dome.eye, b = dot(w, e), disc = b * b - (dot(e, e) - dome.radius * dome.radius);
+  if (disc < 0) return null;
+  const t = -b + Math.sqrt(disc);
+  return dirToUV([0, 1, 2].map(i => (e[i] + w[i] * t) / dome.radius), dome.tilt);
+}
+// master UV → where it shows on the screen (CSS px), or null behind the head
+export function uvToScreen(uv, view, dome, width, height) {
+  const d = uvToDir(uv, dome.tilt);
+  return project([0, 1, 2].map(i => d[i] * dome.radius - dome.eye[i]), view, width, height);
+}
