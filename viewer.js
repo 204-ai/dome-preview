@@ -170,11 +170,18 @@ function openFilm(f, t = 0) {
   $('description').textContent = film.description || '';
   $('go').disabled = false;
   $('start').hidden = false;
+  // (the catalog's copies are HEVC Main10, which Firefox can't play: say so rather than show a broken player)
+  const unplayable = film.codecs && !document.createElement('video').canPlayType(`video/mp4; codecs="${film.codecs}"`);
+  if (unplayable) {
+    $('description').textContent = 'This preview needs Chrome, Edge or Safari.';
+    $('go').disabled = true;
+  }
   $('film').value = film.id || '';
   if (film.seat) setSeat({...film.seat});
   posterShown = false;
   if (film.poster) poster.src = film.poster; else if (dome) dome.upload(blank());
   const segs = film.segments || [{src: film.src, start: 0, duration: film.duration ?? NaN}];
+  if (unplayable) { for (const v of player.v) { v.pause(); v.removeAttribute('src'); v.load(); } say('This preview needs Chrome, Edge or Safari.'); return; }
   player.load(segs, t);
   review?.filmChanged();
   if (t) say('Starts at ' + stamp(t), 3000);
@@ -523,5 +530,5 @@ var review = initReview({
   dome: () => { const tilt = film?.tiltDegrees ?? 15; return {eye: eyeRelative(), radius: R, tilt}; },
   eyeWorld: () => { const c = domeCentre(film?.tiltDegrees ?? 15), e = eyeRelative(); return e.map((v, i) => v + c[i]); },
 });
-window.dome = {view, player, review, get seat() { return seat; }, setSeat, get guides() { return guides; }, setGuides, get film() { return film; }};  // for checking from the console
+window.dome = {view, player, review, get seat() { return seat; }, setSeat, get guides() { return guides; }, setGuides, get film() { return film; }, openFilm};  // for checking from the console
 init();

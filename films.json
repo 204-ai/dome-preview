@@ -3,9 +3,10 @@
     "id": "the-drift",
     "title": "The Drift",
     "version": "3366e24",
-    "description": "The current cut, 12:50. A 2048² web copy of the dome master.",
+    "description": "The current cut, 12:50. A 2048² web copy of the dome master (HEVC, 10-bit).",
     "tiltDegrees": 15,
     "poster": "films/the-drift/poster.jpg",
+    "codecs": "hvc1.2.4.L150.B0",
     "duration": 770.0,
     "segments": [
       {

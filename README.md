@@ -48,21 +48,25 @@ Plain static files with no build step. GitHub Pages serves them from `main`.
 ## Masters
 
 Square, equidistant (angular) fisheye, zenith in the centre, the front of the dome at the bottom of the frame
-(the IMERSA convention). Browsers seldom decode 4096² H.264, so the web copies are 2048².
+(the IMERSA convention). The web copies are 2048² HEVC Main10 (10-bit): at the size of an 8-bit H.264 copy they
+keep smoother gradients and the faint detail in the dark. Chrome, Edge and Safari play them; Firefox can't, and
+the page says so ("This preview needs Chrome, Edge or Safari").
 
 ## Add a film
 
 1. From the repository root:
 
    ```sh
-   tools/encode.sh /path/to/master.mov <film-id> [size=2048] [video-kbit=6800] [poster-seconds]
+   tools/encode.sh [--h264] /path/to/master.mov <film-id> [size=2048] [video-kbit] [poster-seconds]
    ```
 
    This writes `films/<film-id>/<film-id>-NN.mp4` and `poster.jpg`. The film is cut into equal segments of at
-   most 75 s, so each file stays under GitHub's 100 MB limit. The video is two-pass H.264 High at 5.1 with
-   BT.709 tags. Each segment carries AAC stereo sound cut from the master at the same frame, which keeps sound
-   in sync across the hand-overs. The script refuses a segment over 95 MB. At 6800 kbit/s a minute costs about
-   52 MB, and the whole site must stay under 1 GB, so lower the bitrate for long films or remove old ones.
+   most 75 s, so each file stays under GitHub's 100 MB limit. The video is HEVC Main10 at CRF 20 with a VBV
+   ceiling (`video-kbit`, default 9000: at most about 80 MB per 70 s), a keyframe every second and BT.709 tags.
+   Each segment carries AAC stereo sound cut from the master at the same frame, which keeps sound in sync
+   across the hand-overs. The script refuses a segment over 95 MB. The 12:50 Drift came to about 700 MB; the
+   whole site must stay under 1 GB, so remove old films for long new ones. `--h264` makes the earlier copy
+   instead (two-pass H.264 at `video-kbit`, default 6800), which every browser plays.
 2. Paste the `duration` and `segments` it prints into a new entry in `films.json`:
 
    ```json
@@ -72,12 +76,14 @@ Square, equidistant (angular) fisheye, zenith in the centre, the front of the do
      "description": "One line.",
      "tiltDegrees": 15,
      "poster": "films/my-film/poster.jpg",
+     "codecs": "hvc1.2.4.L150.B0",
      "duration": 70.0,
      "segments": [{"src": "films/my-film/my-film-00.mp4", "start": 0.0, "duration": 70.0}]
    }
    ```
 
-   A single file can go in `"src"` instead of `"segments"`. An optional `"seat": {"row": 8, "x": 0}` changes
+   `"codecs"` lets the page tell browsers that can't play the copy (leave it out for `--h264` copies). A single
+   file can go in `"src"` instead of `"segments"`. An optional `"seat": {"row": 8, "x": 0}` changes
    the starting seat (`x` is metres right of the centre aisle line, `"centre": true` puts the eye at the dome's
    centre).
 3. Commit and push. Pages redeploys within a minute or two.
