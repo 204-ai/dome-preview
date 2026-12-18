@@ -254,6 +254,8 @@ function ui() {
 }
 for (const v of player.v) for (const ev of ['play', 'pause', 'loadedmetadata', 'durationchange', 'seeked']) v.addEventListener(ev, ui);
 for (const v of player.v) v.addEventListener('seeked', () => { if (v === player.active) player.fresh = true; });
+// (the frame loop does the hand-over; this covers a hidden tab, where the loop sleeps but the sound plays on)
+for (const v of player.v) v.addEventListener('ended', () => { if (v === player.active) player.tick(); });
 
 // controls fade while the film plays and nothing moves
 let idleTimer;
