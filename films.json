@@ -1,0 +1,67 @@
+[
+  {
+    "id": "the-drift",
+    "title": "The Drift",
+    "description": "The current cut, 12:50. A 2048² web copy of the dome master.",
+    "tiltDegrees": 15,
+    "poster": "films/the-drift/poster.jpg",
+    "duration": 770.0,
+    "segments": [
+      {
+        "src": "films/the-drift/the-drift-00.mp4",
+        "start": 0.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-01.mp4",
+        "start": 70.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-02.mp4",
+        "start": 140.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-03.mp4",
+        "start": 210.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-04.mp4",
+        "start": 280.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-05.mp4",
+        "start": 350.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-06.mp4",
+        "start": 420.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-07.mp4",
+        "start": 490.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-08.mp4",
+        "start": 560.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-09.mp4",
+        "start": 630.0,
+        "duration": 70.0
+      },
+      {
+        "src": "films/the-drift/the-drift-10.mp4",
+        "start": 700.0,
+        "duration": 70.0
+      }
+    ]
+  }
+]
