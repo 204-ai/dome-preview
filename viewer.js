@@ -37,14 +37,14 @@ function makeVideo() {
   return v;
 }
 const player = {
-  v: [makeVideo(), makeVideo()], a: 0, i: 0, segs: [], next: -1, fresh: true, ended: false,
+  v: [makeVideo(), makeVideo()], a: 0, i: 0, segs: [], next: -1, fresh: true, ended: false, pending: null,
   get active() { return this.v[this.a]; },
   get standby() { return this.v[1 - this.a]; },
   get duration() {
     const last = this.segs[this.segs.length - 1];
     return last ? last.start + (isFinite(last.duration) ? last.duration : (this.segs.length === 1 ? this.active.duration : NaN)) : NaN;
   },
-  get time() { return (this.segs[this.i]?.start ?? 0) + (this.active.currentTime || 0); },
+  get time() { return (this.segs[this.i]?.start ?? 0) + (this.pending ?? (this.active.currentTime || 0)); },
   segAt(t) { let j = 0; while (j + 1 < this.segs.length && t >= this.segs[j + 1].start) j++; return j; },
   load(segs, t) {
     this.segs = segs;
@@ -58,8 +58,9 @@ const player = {
     else { this.active.src = this.segs[i].src; }
     this.i = i;
     const v = this.active;
-    const at = () => { try { v.currentTime = local; } catch {} };
-    if (v.readyState >= 1) at(); else v.addEventListener('loadedmetadata', at, {once: true});
+    // (until its metadata arrives the element can't seek: the clock shows where it is going)
+    const at = () => { if (v === this.active) this.pending = null; try { v.currentTime = local; } catch {} };
+    if (v.readyState >= 1) at(); else { this.pending = local; v.addEventListener('loadedmetadata', at, {once: true}); }
     this.fresh = true;
     if (playing) this.play();
     this.preload();
