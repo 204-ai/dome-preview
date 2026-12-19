@@ -1,6 +1,7 @@
-import {createDome, project, screenToUV, uvToScreen, focalPx, flatRect, flatScreenToUV, flatUVToScreen} from './dome.js';
+import {createDome, project, screenToUV, uvToScreen, uvToDir, headBasis, focalPx, flatRect, flatScreenToUV, flatUVToScreen} from './dome.js';
 import {R, ROWS, SEATS, domeCentre, seatEye, rowHalfWidth} from './venue.js';
-import {initReview, shortHash, videoIdentity} from './review.js';
+import {initReview, shortHash, unpack} from './review.js';
+import {videoIdentity, fileReader, urlReader, RATES, snapRate} from './media.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('view'), seek = $('seek'), status = $('status');
@@ -208,6 +209,7 @@ function openFilm(f, t = 0) {
   if (unplayable) { for (const v of player.v) { v.pause(); v.removeAttribute('src'); v.load(); } say('This preview needs Chrome, Edge or Safari.'); return; }
   player.load(segs, t);
   review?.filmChanged();
+  startTC = parseTC(localStorage.getItem(tcKey()) || '') ?? 0;
   if (t) say('Starts at ' + stamp(t), 3000);
   ui();
 }
@@ -218,8 +220,10 @@ function fromFile(file) {
   if (film?.local) URL.revokeObjectURL(film.src);
   history.replaceState(null, '', location.pathname);
   addLocalOption(file.name);
-  openFilm({id: 'local', local: true, title: file.name, src: URL.createObjectURL(file), version: shortHash([file.name, file.size, file.lastModified].join('|')),
-    description: 'From this device: nothing is uploaded.', file});
+  // (its version: name and size until the content fingerprint is known, then the fingerprint (identity below); notes
+  // saved under the earlier name|size|lastModified version are picked up from there)
+  openFilm({id: 'local', local: true, title: file.name, src: URL.createObjectURL(file), version: shortHash([file.name, file.size].join('|')),
+    legacyVersions: [shortHash([file.name, file.size, file.lastModified].join('|'))], description: 'From this device: nothing is uploaded.', file});
 }
 function addLocalOption(name) {
   let o = $('film').querySelector('option[value="local"]');
@@ -308,6 +312,9 @@ function setMode(m, pin = true) {
   mode = m;
   document.body.classList.toggle('flat', m === 'flat');
   $('flat').setAttribute('aria-pressed', String(m === 'flat'));
+  $('guides').title = m === 'flat' ? 'Frame guides: aspect masks (2.39, 1.85, 16:9, 9:16, 4:5, 1:1) with title and action safe areas (G cycles)' : 'Guides: where the dome begins and ends and where its front is (G)';
+  $('guides').setAttribute('aria-pressed', String(m === 'flat' ? !!frameGuide : guides));
+  if (m !== 'dome') setMinimap(false, false); else setMinimap(minimapOn, false);
   Object.assign(fv, {zoom: 1, cx: 0.5, cy: 0.5});
   keys.clear();
 }
@@ -320,8 +327,10 @@ function sourceSize(w, h) {
 }
 $('flat').onclick = () => setMode(mode === 'flat' ? 'dome' : 'flat');
 // pan the flat picture by (dx, dy) CSS px, zoom it by `by` about the screen point (x, y)
-function flatMove(dx, dy, by = 1, x = innerWidth / 2, y = innerHeight / 2) {
-  const W = innerWidth, H = innerHeight;
+// (the picture's own size: the window, or its half when two versions sit side by side)
+const vw = () => canvas.clientWidth || innerWidth, vh = () => canvas.clientHeight || innerHeight;
+function flatMove(dx, dy, by = 1, x = vw() / 2, y = vh() / 2) {
+  const W = vw(), H = vh();
   const at = flatScreenToUV(x, y, fv, srcSize.w, srcSize.h, W, H);
   fv.zoom = clamp(fv.zoom * by, 1, 16);
   // keep the point under (x, y) where it was, then move by (dx, dy); the rect clamps, read back the centre it kept
@@ -330,15 +339,83 @@ function flatMove(dx, dy, by = 1, x = innerWidth / 2, y = innerHeight / 2) {
   q = flatRect(fv, srcSize.w, srcSize.h, W, H);
   fv.cx = (W / 2 - q.x) / q.w; fv.cy = (H / 2 - q.y) / q.h;
 }
-$('guides').onclick = () => setGuides(!guides);
+$('guides').onclick = () => { if (mode === 'dome') setGuides(!guides); else setFrameGuide(); };
 $('guides').setAttribute('aria-pressed', String(guides));
 
 // ------------------------------------------------------------------ transport
 function togglePlay() {
+  shuttle(0);
   if (player.paused || player.ended) { $('start').hidden = true; player.play(); player.unlock(); say(''); }
   else player.pause();
   ui();
 }
+// the speed (the menu; kept in the browser) and the J K L shuttle on top of it: L plays forward, again for 2×, 4×,
+// 8×; J the same backward (stepped seeks: browsers don't play backward); K stops
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+let speed = SPEEDS.includes(+localStorage.getItem('dome-speed')) ? +localStorage.getItem('dome-speed') : 1, shuttleBy = 0;
+function setRate() { const r = speed * Math.max(1, Math.abs(shuttleBy)); for (const v of player.v) { v.playbackRate = r; v.defaultPlaybackRate = speed; } }
+function setSpeed(s) { speed = s; try { localStorage.setItem('dome-speed', String(s)); } catch {} $('speed').value = String(s); setRate(); }
+for (const s of SPEEDS) $('speed').append(new Option(s + '×', String(s)));
+$('speed').value = String(speed);
+$('speed').onchange = e => { setSpeed(+e.target.value); e.target.blur(); };
+function shuttle(n) {
+  if (!n && !shuttleBy) return;
+  shuttleBy = n;
+  setRate();
+  if (n > 0) { $('start').hidden = true; if (player.paused || player.ended) { player.play(); player.unlock(); } }
+  else if (n < 0) player.pause();
+  if (n) say(n > 0 ? '▶ ' + speed * n + '×' : '◀ ' + speed * -n + '×', 1200);
+  ui();
+}
+const shuttleKey = dir => shuttle(Math.sign(shuttleBy) === dir ? clamp(Math.abs(shuttleBy) * 2, 1, 8) * dir : dir);
+// stepping by frames, at frame centres
+function stepFrames(n) {
+  shuttle(0); player.pause();
+  const r = fpsNow();
+  player.seek((Math.floor(player.time * r + 1e-4) + n + 0.5) / r);
+  ui();
+}
+// loop: the selected note's range (review mode), else the whole film (the button, or \\)
+let looping = false;
+function setLoop(on) { looping = on; $('loop').setAttribute('aria-pressed', String(on)); }
+$('loop').onclick = () => setLoop(!looping);
+function loopRange() {
+  const r = review?.selectedRange(), f = 1 / fpsNow();
+  return r ? [r[0], r[1] + f / 2] : [0, player.duration];
+}
+
+// ------------------------------------------------------------------ the clock: SMPTE timecode (from a start timecode,
+// non-drop), frames or seconds; a click on it cycles. The start timecode belongs to the film (the notes panel sets it).
+const TC_MODES = ['smpte', 'frames', 'seconds'];
+let tcMode = TC_MODES.includes(localStorage.getItem('dome-tc')) ? localStorage.getItem('dome-tc') : 'smpte', startTC = 0;
+const tcKey = () => 'dome-starttc:' + (film?.id || '') + ':' + (film?.version || '');
+function smpte(f) {
+  const n = Math.round(fpsNow()), s = Math.floor(f / n);
+  return [Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60, f % n].map(x => String(x).padStart(2, '0')).join(':');
+}
+// 'HH:MM:SS:FF' (or ;) → frames at the film's rate; null when it isn't one
+function parseTC(txt) {
+  const m = /^(\d{1,2})[:;.](\d{2})[:;.](\d{2})[:;.](\d{2})$/.exec(String(txt).trim());
+  if (!m) return null;
+  const n = Math.round(fpsNow());
+  return ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * n + +m[4];
+}
+function setStartTC(txt) {
+  const f = parseTC(txt);
+  if (f == null) return false;
+  startTC = f;
+  try { localStorage.setItem(tcKey(), smpte(f)); } catch {}
+  ui(); review?.timeline(true);
+  return true;
+}
+function fmt(t, m = tcMode) {
+  if (!isFinite(t)) return '–:––';
+  const f = Math.floor(t * fpsNow() + 1e-4);
+  return m === 'frames' ? String(f) : m === 'seconds' ? t.toFixed(2) + ' s' : smpte(f + startTC);
+}
+const stampNow = t => fmt(t);
+function setTcMode(m) { tcMode = m; try { localStorage.setItem('dome-tc', m); } catch {} ui(); review?.timeline(true); }
+for (const id of ['now', 'dur']) { $(id).onclick = () => setTcMode(TC_MODES[(TC_MODES.indexOf(tcMode) + 1) % TC_MODES.length]); $(id).title = 'Timecode, frames or seconds (click)'; }
 $('go').onclick = () => {
   if (goPicks) { $('file').click(); return; }
   $('start').hidden = true; togglePlay(); canvas.focus();
@@ -353,7 +430,7 @@ function scrubStep() {
   const t = scrubTo; scrubTo = null;
   player.seek(t, true);
 }
-seek.addEventListener('input', () => { scrubbing = true; $('now').textContent = stamp(+seek.value); scrubTo = +seek.value; scrubStep(); });
+seek.addEventListener('input', () => { scrubbing = true; $('now').textContent = stampNow(+seek.value); scrubTo = +seek.value; scrubStep(); });
 seek.addEventListener('change', () => { scrubTo = null; player.seek(+seek.value); scrubbing = false; player.unlock(); });
 $('link').onclick = async () => {
   if (!film || film.local || film.id === 'url') { say('Links work for films in the list.', 2500); return; }
@@ -377,8 +454,8 @@ function ui() {
   $('play').setAttribute('aria-label', p ? 'Play' : 'Pause');
   $('mute').replaceChildren(ico(player.muted ? 'muted' : 'sound'));
   const d = player.duration;
-  if (isFinite(d)) { if (+seek.max !== d) { seek.max = d; review?.timeline(); } $('dur').textContent = stamp(d); }
-  if (!scrubbing) { seek.value = player.time; $('now').textContent = stamp(player.time); }
+  if (isFinite(d)) { if (+seek.max !== d) { seek.max = d; review?.timeline(); } $('dur').textContent = stampNow(d); }
+  if (!scrubbing) { seek.value = player.time; $('now').textContent = stampNow(player.time); }
   if (p) wake();
 }
 for (const v of player.v) for (const ev of ['play', 'pause', 'loadedmetadata', 'durationchange', 'seeked']) v.addEventListener(ev, ui);
@@ -386,6 +463,7 @@ for (const v of player.v) v.addEventListener('seeked', () => { if (v === player.
 for (const v of player.v) for (const ev of ['canplay', 'seeked', 'playing']) v.addEventListener(ev, () => { if (v === player.active) player.ready(); });
 // (the frame loop does the hand-over; this covers a hidden tab, where the loop sleeps but the sound plays on)
 for (const v of player.v) v.addEventListener('ended', () => { if (v === player.active) player.tick(); });
+for (const v of player.v) v.addEventListener('loadedmetadata', setRate);
 
 // controls fade while the film plays and nothing moves
 let idleTimer;
@@ -443,7 +521,7 @@ canvas.addEventListener('pointermove', e => {
     }
   } else if (pointers.size === 1) {
     // the picture follows the finger: degrees per pixel at the screen's centre
-    const k = 180 / Math.PI / focalPx(view, Math.max(innerWidth, innerHeight));
+    const k = 180 / Math.PI / focalPx(view, Math.max(vw(), vh()));
     view.yaw -= dx * k;
     view.pitch = clamp(view.pitch + dy * k, -85, 89);
   } else if (pointers.size === 2 && pinch) {
@@ -478,21 +556,32 @@ addEventListener('gesturechange', e => {
 
 const keys = new Set();
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.metaKey || e.ctrlKey) return;
+  if (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.metaKey || e.ctrlKey || document.querySelector('dialog[open]')) return;
   const k = e.key.toLowerCase();
   if (k === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePlay(); }
+  else if (k === 'k') { shuttle(0); player.pause(); ui(); }
+  else if (k === 'l' && !e.shiftKey) shuttleKey(1);
+  else if (k === 'j') shuttleKey(-1);
+  else if (k === ',' || k === '.') stepFrames(k === '.' ? 1 : -1);
+  else if (e.shiftKey && (k === 'arrowleft' || k === 'arrowright')) { e.preventDefault(); stepFrames(k === 'arrowright' ? 10 : -10); }
+  else if (mode === 'flat' && (k === 'arrowleft' || k === 'arrowright')) { e.preventDefault(); stepFrames(k === 'arrowright' ? 1 : -1); }
+  else if (k === 'home' || k === 'end') { e.preventDefault(); shuttle(0); player.pause(); player.seek(k === 'home' ? 0 : player.duration); ui(); }
+  else if (k === '\\') setLoop(!looping);
+  else if (k === '?') showKeys();
   else if (k === 'f') toggleFull();
   else if (k === 'h' || k === '`') setUI(!ui0);
   else if (k === 'escape' && !ui0) setUI(true);
-  else if (k === 'r' || k === 'home') resetView();
+  else if (k === 'r') resetView();
+  else if (k === 'm' && e.shiftKey) setMinimap(!minimapOn);
   else if (k === 'm') $('mute').click();
+  else if (k === 'b' && cmp) setCmpShow(!cmpShowB);
   else if (k === 'v') setMode(mode === 'flat' ? 'dome' : 'flat');
-  else if (k === 'g' && mode === 'dome') setGuides(!guides);
-  else if (k === 'k' && mode === 'dome') { const n = Object.keys(LENSES); setLens(n[(n.indexOf(lens) + 1) % n.length]); }
-  else if (k === 'i') setStats(!stats);
+  else if (k === 'g') { if (mode === 'dome') setGuides(!guides); else setFrameGuide(); }
+  else if (k === 'e' && mode === 'dome') { const n = Object.keys(LENSES); setLens(n[(n.indexOf(lens) + 1) % n.length]); }
+  else if (k === 'q') setStats(!stats);
   else if (k === '+' || k === '=') { if (mode === 'flat') flatMove(0, 0, 1.1); else view.fov = clamp(view.fov / 1.1, 30, fovMax()); }
   else if (k === '-') { if (mode === 'flat') flatMove(0, 0, 1 / 1.1); else view.fov = clamp(view.fov * 1.1, 30, fovMax()); }
-  else if (k.startsWith('arrow') || 'wasd'.includes(k) && k.length === 1) {
+  else if (k.startsWith('arrow') && !e.shiftKey || 'wasd'.includes(k) && k.length === 1) {
     if (e.target.type === 'range' && k.startsWith('arrow')) return;
     keys.add(k); e.preventDefault();
   } else return;
@@ -502,9 +591,9 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
 
 function step(dt) {
-  if (mode === 'flat') {   // (the arrows pan a zoomed picture; W A S D have nothing to walk)
+  if (mode === 'flat') {   // (← → step frames; ↑ ↓ pan a zoomed picture; W A S D have nothing to walk)
     const v = 600 * dt;
-    flatMove((keys.has('arrowleft') ? v : 0) - (keys.has('arrowright') ? v : 0), (keys.has('arrowup') ? v : 0) - (keys.has('arrowdown') ? v : 0));
+    flatMove(0, (keys.has('arrowup') ? v : 0) - (keys.has('arrowdown') ? v : 0));
     return;
   }
   const turn = 70 * dt;  // degrees per second
@@ -528,8 +617,8 @@ function placeLabels(eye, tilt) {
   const t = tilt * Math.PI / 180;
   const marks = [['label-front', [0, Math.cos(t), -Math.sin(t)], 14], ['label-zenith', [0, Math.sin(t), Math.cos(t)], 12]];
   for (const [id, dir, dy] of marks) {
-    const el = $(id), at = guides && mode === 'dome' && project(dir.map((c, i) => c * R - eye[i]), view, innerWidth, innerHeight);
-    el.hidden = !at || at[0] < -50 || at[0] > innerWidth + 50 || at[1] < -50 || at[1] > innerHeight + 50;
+    const el = $(id), at = guides && mode === 'dome' && project(dir.map((c, i) => c * R - eye[i]), view, vw(), vh());
+    el.hidden = !at || at[0] < -50 || at[0] > vw() + 50 || at[1] < -50 || at[1] > vh() + 50;
     if (!el.hidden) el.style.transform = `translate(${at[0].toFixed(1)}px, ${(at[1] + dy).toFixed(1)}px) translate(-50%, 0)`;
   }
 }
@@ -571,7 +660,7 @@ function showStats(now) {
   const S = v.videoWidth || 0, f2 = n => isFinite(n) ? n.toFixed(2) : '–';
   const seg = player.segs[player.i];
   $('statsbox').style.top = $('top').getBoundingClientRect().bottom + 8 + 'px';   // (under the top bar, however it wraps)
-  const fr = `${fpsNow().toFixed(3).replace(/\.?0+$/, '')} fps${film?.fps ? '' : rate.found ? ' (measured)' : ' (assumed until it plays)'}`;
+  const fr = `${fpsNow().toFixed(3).replace(/\.?0+$/, '')} fps (${fpsSource()})`;
   if (mode === 'flat') {
     const box = flatRect(fv, srcSize.w, srcSize.h, innerWidth, innerHeight), dpr = Math.min(devicePixelRatio || 1, 2);
     $('statsbox').textContent = [
@@ -595,6 +684,185 @@ function showStats(now) {
   ].join('\n');
 }
 
+// ------------------------------------------------------------------ frame guides (flat): an aspect mask over the
+// picture, with action safe (90%) and title safe (80%) inside it; G or the guides button cycles them
+const FRAME_GUIDES = [null, ['2.39:1', 2.39], ['1.85:1', 1.85], ['16:9', 16 / 9], ['9:16', 9 / 16], ['4:5', 4 / 5], ['1:1', 1], ['safe areas', 0]];
+let frameGuide = null;
+function setFrameGuide(g) {
+  const i = FRAME_GUIDES.findIndex(x => x?.[0] === frameGuide?.[0]);
+  frameGuide = g !== undefined ? g : FRAME_GUIDES[(i + 1) % FRAME_GUIDES.length];
+  $('frameguide').hidden = !frameGuide;
+  if (mode === 'flat') $('guides').setAttribute('aria-pressed', String(!!frameGuide));
+  say(frameGuide ? 'Frame guide: ' + frameGuide[0] : 'Frame guide off', 1500);
+}
+function placeFrameGuide() {
+  const g = $('frameguide');
+  if (!frameGuide || mode !== 'flat') { g.hidden = true; return; }
+  g.hidden = false;
+  const q = flatRect(fv, srcSize.w, srcSize.h, vw(), vh()), a = frameGuide[1] || q.w / q.h;
+  const w = Math.min(q.w, q.h * a), h = w / a;
+  Object.assign(g.style, {left: q.x + (q.w - w) / 2 + 'px', top: q.y + (q.h - h) / 2 + 'px', width: w + 'px', height: h + 'px'});
+  g.classList.toggle('nomask', !frameGuide[1]);
+  g.querySelector('span').textContent = frameGuide[0];
+}
+
+// ------------------------------------------------------------------ the shortcut sheet (?), from one table
+const KEYMAP = [
+  ['Playback', [['Space', 'play or pause'], ['J  K  L', 'shuttle back, stop, forward (again: 2×, 4×, 8×)'], [', .', 'one frame back, forward'],
+    ['Shift ← →', 'ten frames back, forward'], ['← →', 'one frame (flat); turn the head (dome)'], ['Home  End', 'start, end'], ['\\', 'loop the selected note, or the film'], ['M', 'sound on or off']]],
+  ['View', [['V', 'flat or dome'], ['G', 'guides (dome); frame guides (flat)'], ['E', 'lens (dome)'], ['Shift M', 'map of the dome master'], ['R', 'reset the view'],
+    ['+  −  wheel', 'zoom'], ['↑ ↓', 'look up, down (dome); pan (flat)'], ['W A S D', 'walk between the seats (dome)'], ['B', 'switch A and B while comparing'],
+    ['F', 'fullscreen'], ['H  `', 'hide or show the controls'], ['Q', 'stats']]],
+  ['Review', [['C', 'review mode on or off'], ['1 … 8', 'look, select, pen, arrow, rectangle, ellipse, text, pin'], ['N', 'a note on this frame'],
+    ['I  O', 'the selected note starts, ends here'], ['Shift I  O', 'go to its start, end'], ['Delete', 'delete the selected mark'],
+    ['⌘Z  ⇧⌘Z', 'undo, redo'], ['Shift L', 'the notes list'], ['Shift-drag', 'move a whole note\'s marks (select tool)'], ['Esc', 'drop the selection']]],
+  ['Clock', [['click the time', 'timecode, frames or seconds']]],
+];
+function showKeys() {
+  $('keys-list').replaceChildren(...KEYMAP.map(([group, rows]) => {
+    const sec = document.createElement('section'), h = document.createElement('h3');
+    h.textContent = group; sec.append(h);
+    for (const [k, what] of rows) { const r = document.createElement('div'), kb = document.createElement('kbd'), sp = document.createElement('span'); kb.textContent = k; sp.textContent = what; r.append(kb, sp); sec.append(r); }
+    return sec;
+  }));
+  $('keys').showModal();
+}
+$('keysbtn').onclick = showKeys;
+
+// ------------------------------------------------------------------ compare: a second version (B) from this device,
+// kept in step with A (offset: B runs that many seconds ahead) and shown instead of A (B), over A from a handle
+// (wipe) or beside it (side by side). Same view, same zoom; the notes stay A's.
+const viewB = $('viewB');
+let domeB = null, cmp = null, cmpShowB = false, cmpMode = 'switch', wipeAt = 0.5;
+function openCompare(file) {
+  if (!file) return;
+  if (!domeB) { try { domeB = createDome(viewB); } catch (e) { console.error(e); } }
+  if (!domeB) { say('This browser cannot draw a second version.'); return; }
+  if (cmp) URL.revokeObjectURL(cmp.v.src);
+  const v = makeVideo();
+  v.muted = true; v.src = URL.createObjectURL(file);
+  cmp = {v, name: file.name, fresh: true, w: 0, h: 0};
+  v.addEventListener('seeked', () => { cmp && (cmp.fresh = true); });
+  $('cmp-names').textContent = `A: ${film?.title || '?'} · B: ${file.name}`;
+  $('comparebar').hidden = false; $('compare').setAttribute('aria-pressed', 'true');
+  setCmpMode(cmpMode); setCmpShow(cmpMode !== 'switch');
+  say('Comparing with ' + file.name + (cmpMode === 'switch' ? ': B shows B, again A.' : ''), 3000);
+}
+function closeCompare() {
+  if (!cmp) return;
+  cmp.v.pause(); URL.revokeObjectURL(cmp.v.src); cmp.v.removeAttribute('src'); cmp.v.load(); cmp = null;
+  $('comparebar').hidden = true; $('compare').setAttribute('aria-pressed', 'false');
+  document.body.classList.remove('cmp-side', 'cmp-wipe'); viewB.hidden = true; $('wipe').hidden = true;
+}
+function setCmpMode(m) {
+  cmpMode = m; $('cmp-mode').value = m;
+  document.body.classList.toggle('cmp-side', !!cmp && m === 'side');
+  document.body.classList.toggle('cmp-wipe', !!cmp && m === 'wipe');
+  $('wipe').hidden = !cmp || m !== 'wipe';
+  setCmpShow(m !== 'switch' ? true : cmpShowB);
+}
+function setCmpShow(b) {
+  cmpShowB = !!cmp && b;
+  viewB.hidden = !cmpShowB;
+  $('cmp-which').textContent = cmpMode === 'switch' ? (cmpShowB ? 'B' : 'A') : cmpMode === 'wipe' ? 'A | B' : 'A  B';
+}
+$('compare').onclick = () => { if (cmp) closeCompare(); else $('fileB').click(); };
+$('fileB').onchange = e => { openCompare(e.target.files[0]); e.target.value = ''; };
+$('cmp-close').onclick = closeCompare;
+$('cmp-mode').onchange = e => { setCmpMode(e.target.value); e.target.blur(); };
+$('cmp-offset').onchange = e => { if (cmp) cmp.fresh = true; e.target.blur(); };
+$('wipe').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const move = ev => { wipeAt = clamp(ev.clientX / innerWidth, 0, 1); };
+  move(e);
+  const done = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', done); };
+  addEventListener('pointermove', move); addEventListener('pointerup', done);
+});
+function compareTick() {
+  if (!cmp) return;
+  const v = cmp.v, a = player.active, t = player.time + (+$('cmp-offset').value || 0);
+  if (v.readyState >= 1) {
+    const playing = !player.paused && shuttleBy >= 0;
+    v.playbackRate = a.playbackRate;
+    if (playing && v.paused) v.play().catch(() => {});
+    if (!playing && !v.paused) v.pause();
+    const drift = Math.abs(v.currentTime - t);
+    if (!v.seeking && (playing ? drift > 0.12 : drift > 0.5 / fpsNow())) v.currentTime = clamp(t, 0, v.duration || t);
+  }
+  if (cmpMode === 'wipe') { viewB.style.clipPath = `inset(0 0 0 ${(wipeAt * 100).toFixed(2)}%)`; $('wipe').style.left = (wipeAt * 100).toFixed(2) + '%'; }
+  else viewB.style.clipPath = '';
+  if (!cmpShowB || v.readyState < 2) return;
+  if (!v.paused || cmp.fresh) { try { domeB.upload(v); cmp.fresh = false; cmp.w = v.videoWidth; cmp.h = v.videoHeight; } catch {} }
+  if (mode === 'flat') domeB.drawFlat(fv, cmp.w || srcSize.w, cmp.h || srcSize.h, dither);
+  else { const tilt = film?.tiltDegrees ?? 15; domeB.draw(view, {eye: eyeRelative(), radius: R, tilt, centreZ: domeCentre(tilt)[2], guides, dither}); }
+}
+
+// ------------------------------------------------------------------ the map (dome): the whole master as a fisheye
+// disc, where the head looks (the dot and its line), the notes on this frame; a click turns the head there
+const mini = $('minimap'), mctx = mini.getContext('2d');
+let minimapOn = localStorage.getItem('dome-minimap') === '1', miniT = 0;
+function setMinimap(on, keep = true) {
+  if (keep) { minimapOn = on; try { localStorage.setItem('dome-minimap', on ? '1' : '0'); } catch {} }
+  mini.hidden = !(on && mode === 'dome');
+  $('minimap-btn').setAttribute('aria-pressed', String(on && mode === 'dome'));
+}
+$('minimap-btn').onclick = () => setMinimap(!minimapOn);
+setMinimap(minimapOn, false);
+function drawMinimap(now) {
+  if (mini.hidden || now - miniT < 150) return;
+  miniT = now;
+  const S = mini.width, v = player.active;
+  mctx.clearRect(0, 0, S, S);
+  mctx.save(); mctx.beginPath(); mctx.arc(S / 2, S / 2, S / 2 - 1, 0, Math.PI * 2); mctx.clip();
+  try { if (v.readyState >= 2) mctx.drawImage(v, 0, 0, S, S); else if (posterShown && poster.complete) mctx.drawImage(poster, 0, 0, S, S); } catch {}
+  mctx.restore();
+  mctx.strokeStyle = 'rgba(255,255,255,.5)'; mctx.lineWidth = 1; mctx.beginPath(); mctx.arc(S / 2, S / 2, S / 2 - 1, 0, Math.PI * 2); mctx.stroke();
+  const d = domeNow(), W = vw(), H = vh();
+  // the view's outline: its edges, sampled
+  mctx.strokeStyle = '#ffd23f'; mctx.lineWidth = 1.5; mctx.beginPath();
+  const edge = [];
+  for (let i = 0; i <= 16; i++) edge.push([W * i / 16, 0]);
+  for (let i = 0; i <= 16; i++) edge.push([W, H * i / 16]);
+  for (let i = 16; i >= 0; i--) edge.push([W * i / 16, H]);
+  for (let i = 16; i >= 0; i--) edge.push([0, H * i / 16]);
+  let pen = false;
+  for (const [x, y] of edge) { const uv = screenToUV(x, y, view, d, W, H); if (!uv) { pen = false; continue; } if (pen) mctx.lineTo(uv[0] * S, uv[1] * S); else mctx.moveTo(uv[0] * S, uv[1] * S); pen = true; }
+  mctx.stroke();
+  const c = screenToUV(W / 2, H / 2, view, d, W, H);
+  if (c) { mctx.fillStyle = '#ffd23f'; mctx.beginPath(); mctx.arc(c[0] * S, c[1] * S, 3, 0, Math.PI * 2); mctx.fill(); }
+  for (const p of review?.notesHere() || []) { mctx.fillStyle = p.color; mctx.strokeStyle = '#000'; mctx.beginPath(); mctx.arc(p.u * S, p.v * S, 4, 0, Math.PI * 2); mctx.fill(); mctx.stroke(); }
+}
+mini.addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation();
+  const r = mini.getBoundingClientRect(), uv = [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  if (Math.hypot(uv[0] - 0.5, uv[1] - 0.5) > 0.5) return;
+  lookAt(uv);
+});
+// turn the head toward a master UV
+function lookAt(uv) {
+  const tilt = film?.tiltDegrees ?? 15, dir = uvToDir(uv, tilt), eye = eyeRelative();
+  const p = dir.map((c, i) => c * R - eye[i]), n = Math.hypot(...p);
+  view.yaw = Math.atan2(p[0], p[1]) * 180 / Math.PI;
+  view.pitch = clamp(Math.asin(p[2] / n) * 180 / Math.PI, -85, 89);
+}
+// where a master UV is, seen from the head: [right, up, forward] (for the arrows at the screen's edge)
+function camDir(uv) {
+  const tilt = film?.tiltDegrees ?? 15, dir = uvToDir(uv, tilt), eye = eyeRelative(), {r, up, f} = headBasis(view);
+  const p = dir.map((c, i) => c * R - eye[i]), dot = a => a[0] * p[0] + a[1] * p[1] + a[2] * p[2];
+  return [dot(r), dot(up), dot(f)];
+}
+
+// ------------------------------------------------------------------ notes in the link (#film?notes=…, from Export ›
+// Copy share link): offered as an import once the video is open (a local file: once the visitor opens it)
+let sharedNotes = linkQ.get('notes');
+if (sharedNotes) history.replaceState(null, '', location.href.replace(/[?&]notes=[^&#]*/, ''));
+async function offerSharedNotes() {
+  if (!sharedNotes || !identity) return;
+  const code = sharedNotes; sharedNotes = null;
+  try { await review.offerShared(await unpack(code)); }
+  catch (e) { console.warn(e); say('The notes in this link could not be read.', 4000); }
+}
+
 // ------------------------------------------------------------------ the frame loop
 let last = performance.now();
 function frame(now) {
@@ -604,6 +872,14 @@ function frame(now) {
   if (stats) showStats(now);
   step(dt);
   player.tick();
+  if (shuttleBy < 0 && !player.active.seeking && player.pending == null) {   // (J: backward, in seeks)
+    const t = player.time - dt * speed * -shuttleBy;
+    if (t <= 0) { player.seek(0); shuttle(0); } else player.seek(t, true);
+  }
+  if (looping && !player.paused && !scrubbing && isFinite(player.duration)) {
+    const [a, b] = loopRange();
+    if (player.time >= b - 0.01 || player.time < a - 0.05) player.seek(a);
+  } else if (looping && player.ended) { player.seek(loopRange()[0]); player.play(); }
   const v = player.active;
   if (dome) {
     if (v.readyState >= 2 && (!v.paused || player.fresh)) {
@@ -617,28 +893,31 @@ function frame(now) {
       placeLabels(eye, tilt);
     }
   }
+  compareTick();
+  placeFrameGuide();
+  if (mode === 'dome') drawMinimap(now);
   review?.render();
-  if (!v.paused && !scrubbing) { seek.value = player.time; $('now').textContent = stamp(player.time); }
+  if (!v.paused && !scrubbing) { seek.value = player.time; $('now').textContent = stampNow(player.time); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// ------------------------------------------------------------------ the frame rate: the film's own (catalog or
-// &fps=), else measured from the frames the browser presents while it plays (snapped to the usual rates), else 30
+// ------------------------------------------------------------------ the frame rate, first found of: the film's own
+// (catalog or &fps=), the one set in the notes panel (kept with the notes), the file's header (MP4/MOV, media.js),
+// measured from the frames the browser presents while it plays (snapped to the usual rates), 30
 const rate = {found: null, deltas: [], last: null};
-const RATES = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120];
-const fpsNow = () => film?.fps || rate.found || 30;
+const fpsNow = () => film?.fps || review?.fpsSet() || identity?.fps || rate.found || 30;
+const fpsSource = () => film?.fps ? 'the film' : review?.fpsSet() ? 'set in the notes' : identity?.fps ? 'from the file' : rate.found ? 'measured' : 'assumed';
 for (const v of player.v) if (v.requestVideoFrameCallback) {
   const cb = (now, md) => {
-    if (v === player.active && !v.paused && !rate.found && !film?.fps) {
+    if (v === player.active && !v.paused && !rate.found && !film?.fps && !identity?.fps) {
       const l = rate.last;
       if (l && l.v === v && md.presentedFrames === l.n + 1) { const d = md.mediaTime - l.t; if (d > 0.004 && d < 0.2) rate.deltas.push(d); }
       rate.last = {v, n: md.presentedFrames, t: md.mediaTime};
       if (rate.deltas.length >= 15) {
-        // (the mean over consecutive frames tells 29.97 from 30; the nearest usual rate within 0.3% wins)
-        const m = rate.deltas.length / rate.deltas.reduce((a, b) => a + b, 0), near = RATES.reduce((a, b) => Math.abs(b - m) < Math.abs(a - m) ? b : a);
-        rate.measured = m;
-        rate.found = Math.abs(near - m) / near < 0.003 ? near : +m.toFixed(3);
+        // (the mean over consecutive frames tells 29.97 from 30)
+        rate.measured = rate.deltas.length / rate.deltas.reduce((a, b) => a + b, 0);
+        rate.found = snapRate(rate.measured);
         review?.identityReady();   // (redraw the notes' timecodes)
       }
     }
@@ -652,9 +931,21 @@ let identity = null, identityFor = null;
 for (const v of player.v) v.addEventListener('loadedmetadata', () => {
   if (v !== player.active || !film || identityFor === film) return;
   const f = identityFor = film;
-  videoIdentity(f, v, isFinite(player.duration) ? player.duration : v.duration)
-    .then(id => { if (film === f) { identity = id; review?.identityReady(); } })
-    .catch(e => console.warn('video identity:', e));
+  (async () => {
+    const reader = f.file ? fileReader(f.file) : f.src && !f.segments ? await urlReader(f.src) : null;
+    const id = await videoIdentity(f, v, isFinite(player.duration) ? player.duration : v.duration, reader);
+    if (film !== f) return;
+    identity = id;
+    // a file from this device: its notes are keyed by the fingerprint, so a copy (new date, same bytes) finds them
+    if (f.local && id.sha256) {
+      const before = localStorage.getItem(tcKey());
+      f.legacyVersions = [f.version, ...(f.legacyVersions || [])]; f.version = id.sha256.slice(0, 12);
+      startTC = parseTC(localStorage.getItem(tcKey()) || before || '') ?? 0;
+      review?.filmChanged();
+    }
+    review?.identityReady(); ui();
+    offerSharedNotes();
+  })().catch(e => console.warn('video identity:', e));
 });
 
 // ------------------------------------------------------------------ review mode (review.js): the view a note was
@@ -672,10 +963,12 @@ function restoreView(v) {
   else if (mode === 'dome') { setLensK(v.lens ?? 1, v.fov); Object.assign(view, {yaw: v.yaw, pitch: v.pitch, fov: v.fov}); if (v.seat) setSeat({...v.seat}); }
 }
 var review = initReview({
-  film: () => film, player, canvas, say, zoom, fps: fpsNow, identity: () => identity, flat: () => mode === 'flat', captureView, restoreView,
+  film: () => film, player, canvas, say, zoom, fps: fpsNow, fpsSource, fmt, parseTC, setStartTC, startTC: () => smpte(startTC),
+  identity: () => identity, flat: () => mode === 'flat', captureView, restoreView, isSquare: () => !!srcSize.w && autoMode() === 'dome',
+  refresh: () => { ui(); review?.timeline(true); }, sourceSize: () => [srcSize.w || 1920, srcSize.h || 1080], camDir: uv => mode === 'dome' ? camDir(uv) : null,
   toUV: (x, y, w, h) => mode === 'flat' ? flatScreenToUV(x, y, fv, srcSize.w, srcSize.h, w, h) : screenToUV(x, y, view, domeNow(), w, h),
   toScreen: (uv, w, h) => mode === 'flat' ? flatUVToScreen(uv, fv, srcSize.w, srcSize.h, w, h) : uvToScreen(uv, view, domeNow(), w, h),
 });
 window.dome = {view, fv, player, review, get seat() { return seat; }, setSeat, get guides() { return guides; }, setGuides, get film() { return film; }, openFilm,
-  get mode() { return mode; }, setMode, get identity() { return identity; }, get fps() { return fpsNow(); }, rate};  // for checking from the console
+  get mode() { return mode; }, setMode, get identity() { return identity; }, get fps() { return fpsNow(); }, rate, openCompare, closeCompare, setCmpMode, setCmpShow, lookAt};  // for checking from the console
 init();
