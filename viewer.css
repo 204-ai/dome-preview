@@ -8,7 +8,7 @@ canvas.dragging { cursor: grabbing; }
 .bar { position: fixed; left: 0; right: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   padding: 6px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
   transition: opacity .4s; }
-.top { top: 0; padding-top: max(6px, env(safe-area-inset-top)); background: linear-gradient(#000a, #0000); }
+.top { top: 0; padding-top: max(6px, env(safe-area-inset-top)); background: linear-gradient(#000c, #0007 60%, #0000); }
 .bottom { bottom: 0; padding-bottom: max(8px, env(safe-area-inset-bottom)); background: linear-gradient(#0000, #000a); flex-wrap: nowrap; }
 /* icons: index.html's sprite, stroked in the text colour */
 .ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -21,12 +21,13 @@ canvas.dragging { cursor: grabbing; }
 body.idle .bar, body.idle #status { opacity: 0; pointer-events: none; }
 body.idle canvas { cursor: none; }
 .spacer { flex: 1; }
-button, select { font: inherit; font-size: 13px; color: inherit; background: #ffffff14; border: 1px solid #ffffff1f; border-radius: 7px;
+/* (a dark glass under the light icons, so they read over a white picture too) */
+button, select { font: inherit; font-size: 13px; color: inherit; background: #1c1d2299; border: 1px solid #ffffff24; border-radius: 7px;
   height: 30px; padding: 0 9px; cursor: pointer; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   transition: background .12s, border-color .12s; }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
-button:hover, select:hover { background: #ffffff2b; border-color: #ffffff3a; }
-button:active { background: #ffffff40; }
+button:hover, select:hover { background: #3a3c44cc; border-color: #ffffff45; }
+button:active { background: #50535ccc; }
 button:focus-visible, select:focus-visible { outline: 2px solid #e9c46a; outline-offset: 1px; }
 select { max-width: 46vw; -webkit-appearance: none; appearance: none; padding-right: 22px;
   background-image: linear-gradient(45deg, #0000 50%, #ccc 50%), linear-gradient(135deg, #ccc 50%, #0000 50%);
@@ -205,10 +206,10 @@ body.reviewing.notes-open .mismatch { right: 352px; }
 #exportmenu .menu { position: absolute; bottom: 44px; right: 8px; left: 8px; display: flex; flex-direction: column; gap: 4px; padding: 10px;
   border-radius: 10px; background: #17181c; border: 1px solid #ffffff2a; box-shadow: 0 8px 30px #000a; z-index: 3; }
 #exportmenu .menu button { justify-content: flex-start; }
-#exportmenu .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; font-size: 12px; padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid #ffffff1a; }
-#exportmenu .opts label { display: flex; gap: 5px; align-items: center; }
+#exportmenu .opts { display: grid; grid-template-columns: 1fr; gap: 6px 10px; font-size: 12px; padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid #ffffff1a; }
+#exportmenu .opts label { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
 #exportmenu .opts input:not([type]) , #exportmenu .opts input[size] { width: 92px; font: 12px ui-monospace, Menlo, monospace; color: inherit; background: #00000060; border: 1px solid #ffffff2a; border-radius: 6px; padding: 3px 5px; }
-#exportmenu .opts select { height: 24px; font-size: 12px; padding-left: 6px; }
+#exportmenu .opts select { height: 24px; font-size: 12px; padding-left: 6px; max-width: 190px; }
 
 /* frame guides (flat) */
 #frameguide { position: fixed; pointer-events: none; outline: 1px solid #ffd23fcc; box-shadow: 0 0 0 100vmax #000000a0; }
