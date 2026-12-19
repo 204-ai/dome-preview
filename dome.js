@@ -27,6 +27,8 @@ uniform float radius;
 uniform vec3 axis, front, right; // the dome: its zenith axis, the rim's front direction, the audience's right
 uniform float centreZ;        // the dome's centre above the floor
 uniform float guides;         // 1: draw the dome's lines and the room; 0: the bare seat view
+uniform float flatOn;         // 1: no dome, the frame laid flat into frect (a normal video player)
+uniform vec4 frect;           // flat: the picture's left, top, width, height in canvas pixels (from the top left)
 const float Y0 = ${Y0.toFixed(4)}, RISE = ${(ROW_PITCH * Math.tan(RAKE * Math.PI / 180)).toFixed(6)};
 const vec3 ROOM = vec3(6., 6., 7.) / 255.;
 
@@ -57,6 +59,14 @@ vec3 room(vec3 w, float tWall) {
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
 
 void main() {
+  if (flatOn > .5) {
+    vec2 uv = (vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) - frect.xy) / frect.zw;
+    bool inside = uv.x >= 0. && uv.x <= 1. && uv.y >= 0. && uv.y <= 1.;
+    vec3 c = inside ? texture2D(film, uv).rgb : vec3(0.);
+    c += dither * (ign(gl_FragCoord.xy) + ign(gl_FragCoord.xy + vec2(47., 17.)) - 1.) / 255.;
+    gl_FragColor = vec4(c, 1.);
+    return;
+  }
   vec2 p = gl_FragCoord.xy - .5 * res;
   float rho = length(p) / focal, th = atan(lens * rho) / lens;   // θ off the view's axis
   vec2 q = rho > 0. ? p / length(p) * sin(th) : vec2(0.);
@@ -119,11 +129,25 @@ export function createDome(canvas) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array(3));
-  const u = Object.fromEntries(['res', 'focal', 'lens', 'dither', 'camR', 'camU', 'camF', 'eye', 'radius', 'axis', 'front', 'right', 'centreZ', 'guides']
+  const u = Object.fromEntries(['res', 'focal', 'lens', 'dither', 'camR', 'camU', 'camF', 'eye', 'radius', 'axis', 'front', 'right', 'centreZ', 'guides', 'flatOn', 'frect']
     .map(n => [n, gl.getUniformLocation(prog, n)]));
 
   return {
     upload(source) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source); },
+    // flat: the frame (sw × sh source px) laid flat, letterboxed and zoomed as flatRect says; no dome
+    drawFlat(fv, sw, sh, dither) {
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.min(3840, Math.round(canvas.clientWidth * dpr)));
+      const h = Math.max(1, Math.round(w * canvas.clientHeight / Math.max(1, canvas.clientWidth)));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      gl.viewport(0, 0, w, h);
+      const q = flatRect(fv, sw, sh, w, h);
+      gl.uniform2f(u.res, w, h);
+      gl.uniform1f(u.flatOn, 1);
+      gl.uniform4f(u.frect, q.x, q.y, q.w, q.h);
+      gl.uniform1f(u.dither, dither === false ? 0 : 1);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
     // view: {yaw, pitch, fov, lens} in degrees (fov across the screen's longer side; lens k as above, default 1);
     // dome: {eye, radius, tilt, centreZ, guides, dither} (eye relative to the dome centre, metres; tilt in degrees;
     // centreZ: the centre above the floor)
@@ -148,6 +172,7 @@ export function createDome(canvas) {
       gl.uniform3f(u.right, 1, 0, 0);
       gl.uniform1f(u.centreZ, dome.centreZ);
       gl.uniform1f(u.guides, dome.guides ? 1 : 0);
+      gl.uniform1f(u.flatOn, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
   };
@@ -218,4 +243,23 @@ export function screenToUV(x, y, view, dome, width, height) {
 export function uvToScreen(uv, view, dome, width, height) {
   const d = uvToDir(uv, dome.tilt);
   return project([0, 1, 2].map(i => d[i] * dome.radius - dome.eye[i]), view, width, height);
+}
+
+// ------------------------------------------------------------------ flat: a normal video player
+// The frame fits the screen (letterboxed), times zoom; fv = {zoom, cx, cy}: zoom 1 = fit, (cx, cy) the frame UV at
+// the screen's centre (kept where the picture still covers the screen). Marks in flat mode are frame UV too: u, v in
+// [0, 1] across the frame, v down; for a square dome master that is the same UV as the dome marks.
+export function flatRect(fv, sw, sh, width, height) {
+  if (!(sw > 0 && sh > 0)) { sw = width; sh = height; }
+  const s = Math.min(width / sw, height / sh) * fv.zoom, w = sw * s, h = sh * s;
+  const c = (v, size, span) => span <= size ? 0.5 : Math.min(1 - size / 2 / span, Math.max(size / 2 / span, v));
+  return {x: width / 2 - c(fv.cx, width, w) * w, y: height / 2 - c(fv.cy, height, h) * h, w, h};
+}
+export function flatScreenToUV(x, y, fv, sw, sh, width, height) {
+  const q = flatRect(fv, sw, sh, width, height);
+  return [(x - q.x) / q.w, (y - q.y) / q.h];
+}
+export function flatUVToScreen(uv, fv, sw, sh, width, height) {
+  const q = flatRect(fv, sw, sh, width, height);
+  return [q.x + uv[0] * q.w, q.y + uv[1] * q.h];
 }

@@ -1,6 +1,6 @@
-import {createDome, project, screenToUV, focalPx} from './dome.js';
+import {createDome, project, screenToUV, uvToScreen, focalPx, flatRect, flatScreenToUV, flatUVToScreen} from './dome.js';
 import {R, ROWS, SEATS, domeCentre, seatEye, rowHalfWidth} from './venue.js';
-import {initReview, shortHash} from './review.js';
+import {initReview, shortHash, videoIdentity} from './review.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('view'), seek = $('seek'), status = $('status');
@@ -37,6 +37,13 @@ let film = null;                // the catalog entry (or a local file / ?src= fi
 // 2026-12-18: the picture first, the rim and rows only when someone asks for them)
 const linkGuides = linkQ.get('guides');
 let guides = linkGuides !== null ? linkGuides !== '0' : localStorage.getItem('dome-guides') === '1';
+// dome or flat: flat lays the frame on the screen as a normal video player does (letterboxed, zoom and pan), for
+// films that are not dome masters (the owner, 2026-12-19: "toggle off the Dome stuff and use it as a normal video
+// player with our features"). A non-square source opens flat, a square one as a dome, unless the link (&view=flat
+// or dome) or the visitor (the Flat button, V) chose; the choice holds for that film.
+let mode = 'dome', modePinned = null, linkMode = ['flat', 'dome'].includes(linkQ.get('view')) ? linkQ.get('view') : null;
+const fv = {zoom: 1, cx: 0.5, cy: 0.5};
+const srcSize = {w: 0, h: 0};   // the frame being shown, in source pixels
 
 function eyeRelative() {
   const c = domeCentre(film?.tiltDegrees ?? 15);
@@ -148,7 +155,7 @@ let catalog = [];
 const poster = new Image();
 poster.crossOrigin = 'anonymous';
 let posterShown = false;
-poster.onload = () => { if (dome && !posterShown) { dome.upload(poster); posterShown = true; } };
+poster.onload = () => { if (dome && !posterShown) { dome.upload(poster); posterShown = true; sourceSize(poster.naturalWidth, poster.naturalHeight); } };
 
 function setGuides(on) {
   guides = on;
@@ -162,22 +169,24 @@ function parseHash() {
   return {id, t: isFinite(t) && t > 0 ? t : 0};
 }
 
-// a folder with an arrow out of it, drawn in the button's own colour
-function fileIcon() {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '22'); svg.setAttribute('height', '22'); svg.setAttribute('aria-hidden', 'true'); svg.classList.add('ico');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', 'M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2h9A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM12 16.5v-6m0 0-2.5 2.5M12 10.5l2.5 2.5');
-  path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'currentColor'); path.setAttribute('stroke-width', '1.8');
-  path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round');
-  svg.append(path);
+// an icon from the page's sprite (index.html), drawn in the button's own colour
+function ico(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  svg.setAttribute('aria-hidden', 'true'); svg.classList.add('ico');
+  use.setAttribute('href', '#i-' + name);
+  svg.append(use);
   return svg;
 }
 let goPicks = false;     // true while no film is open: the start panel's button opens the file picker, not Play
 function openFilm(f, t = 0) {
   film = {tiltDegrees: 15, ...f};
   goPicks = false;
-  $('go').textContent = '▶ Play';
+  modePinned = linkMode; linkMode = null;   // (the link's view is for the film it opens)
+  if (modePinned) setMode(modePinned, false);
+  srcSize.w = srcSize.h = 0;   // (its first frame picks the mode, unless pinned)
+  rate.found = null; rate.deltas = [];
+  identity = null;
+  $('go').replaceChildren(ico('play'), document.createTextNode('Play'));
   // the notes belong to this version of the film: its "version", else a hash of what it plays
   film.version ||= shortHash(JSON.stringify(film.segments || film.src));
   document.title = film.title + ' · Dome preview';
@@ -210,7 +219,7 @@ function fromFile(file) {
   history.replaceState(null, '', location.pathname);
   addLocalOption(file.name);
   openFilm({id: 'local', local: true, title: file.name, src: URL.createObjectURL(file), version: shortHash([file.name, file.size, file.lastModified].join('|')),
-    description: 'From this device: nothing is uploaded.'});
+    description: 'From this device: nothing is uploaded.', file});
 }
 function addLocalOption(name) {
   let o = $('film').querySelector('option[value="local"]');
@@ -233,7 +242,8 @@ async function init() {
     const name = decodeURIComponent(src.split(/[?#]/)[0].split('/').pop() || 'video');
     $('film').prepend(new Option(name, 'url'));
     const tilt = Number(new URLSearchParams(location.search).get('tilt'));
-    openFilm({id: 'url', title: name, src, tiltDegrees: isFinite(tilt) && tilt ? tilt : 15}, parseHash().t);
+    const fpsQ = Number(new URLSearchParams(location.search).get('fps'));
+    openFilm({id: 'url', title: name, src, tiltDegrees: isFinite(tilt) && tilt ? tilt : 15, ...(fpsQ > 0 ? {fps: fpsQ} : {})}, parseHash().t);
   } else {
     const {id, t} = parseHash();
     const f = catalog.find(c => c.id === id) || catalog[0];
@@ -241,9 +251,9 @@ async function init() {
     else {
       // no film in the catalog (films never go in this public site): the start panel's button picks a file instead
       $('title').textContent = 'Dome preview';
-      $('description').textContent = 'Watch a dome master from a seat. Nothing is uploaded.';
+      $('description').textContent = 'Watch a dome master from a seat, or any other video flat. Nothing is uploaded.';
       goPicks = true;
-      $('go').replaceChildren(fileIcon(), document.createTextNode('Open film'));
+      $('go').replaceChildren(ico('open'), document.createTextNode('Open film'));
       $('go').disabled = false;
     }
   }
@@ -276,7 +286,7 @@ function setSeat(s) {
   $('seat').value = preset ? preset.id : 'walk';
 }
 $('seat').onchange = e => { const s = SEATS.find(x => x.id === e.target.value); if (s) setSeat({...s}); };
-function resetView() { Object.assign(view, VIEW, {fov: LENSES[lens].fov, lens: LENSES[lens].k}); }
+function resetView() { Object.assign(view, VIEW, {fov: LENSES[lens].fov, lens: LENSES[lens].k}); Object.assign(fv, {zoom: 1, cx: 0.5, cy: 0.5}); }
 // a preset sets the lens and the width; zooming changes the width from there
 function setLens(name) {
   lens = name;
@@ -286,10 +296,40 @@ function setLens(name) {
 }
 // (a note restores the lens k it was made with, then its own width; the menu shows the preset nearest to it)
 const setLensK = (k, fov) => setLens(k === 1 ? 'rect' : fov < 115 ? 'natural' : 'wide');
-for (const [name, l] of Object.entries(LENSES)) $('lens').append(new Option('Lens: ' + l.label, name));
+for (const [name, l] of Object.entries(LENSES)) $('lens').append(new Option(l.label, name));
 $('lens').onchange = e => { setLens(e.target.value); e.target.blur(); };
 setLens(lens);
 $('reset').onclick = resetView;
+
+// ------------------------------------------------------------------ dome or flat
+function setMode(m, pin = true) {
+  if (pin) modePinned = m;
+  if (m === mode) return;
+  mode = m;
+  document.body.classList.toggle('flat', m === 'flat');
+  $('flat').setAttribute('aria-pressed', String(m === 'flat'));
+  Object.assign(fv, {zoom: 1, cx: 0.5, cy: 0.5});
+  keys.clear();
+}
+// (a frame within 2% of square is a dome master)
+const autoMode = () => srcSize.w && srcSize.h && Math.abs(srcSize.w / srcSize.h - 1) > 0.02 ? 'flat' : 'dome';
+function sourceSize(w, h) {
+  if (!w || !h || (w === srcSize.w && h === srcSize.h)) return;
+  srcSize.w = w; srcSize.h = h;
+  if (!modePinned) setMode(autoMode(), false);
+}
+$('flat').onclick = () => setMode(mode === 'flat' ? 'dome' : 'flat');
+// pan the flat picture by (dx, dy) CSS px, zoom it by `by` about the screen point (x, y)
+function flatMove(dx, dy, by = 1, x = innerWidth / 2, y = innerHeight / 2) {
+  const W = innerWidth, H = innerHeight;
+  const at = flatScreenToUV(x, y, fv, srcSize.w, srcSize.h, W, H);
+  fv.zoom = clamp(fv.zoom * by, 1, 16);
+  // keep the point under (x, y) where it was, then move by (dx, dy); the rect clamps, read back the centre it kept
+  let q = flatRect(fv, srcSize.w, srcSize.h, W, H);
+  fv.cx += (q.x + at[0] * q.w - x - dx) / q.w; fv.cy += (q.y + at[1] * q.h - y - dy) / q.h;
+  q = flatRect(fv, srcSize.w, srcSize.h, W, H);
+  fv.cx = (W / 2 - q.x) / q.w; fv.cy = (H / 2 - q.y) / q.h;
+}
 $('guides').onclick = () => setGuides(!guides);
 $('guides').setAttribute('aria-pressed', String(guides));
 
@@ -317,7 +357,7 @@ seek.addEventListener('input', () => { scrubbing = true; $('now').textContent = 
 seek.addEventListener('change', () => { scrubTo = null; player.seek(+seek.value); scrubbing = false; player.unlock(); });
 $('link').onclick = async () => {
   if (!film || film.local || film.id === 'url') { say('Links work for films in the list.', 2500); return; }
-  const url = location.origin + location.pathname + location.search + '#' + film.id + '?t=' + Math.floor(player.time) + (guides ? '' : '&guides=0') + (lens === 'natural' ? '' : '&lens=' + lens);
+  const url = location.origin + location.pathname + location.search + '#' + film.id + '?t=' + Math.floor(player.time) + (guides ? '' : '&guides=0') + (lens === 'natural' ? '' : '&lens=' + lens) + (mode === autoMode() ? '' : '&view=' + mode);
   history.replaceState(null, '', url);
   try { await navigator.clipboard.writeText(url); say('Link to ' + stamp(player.time) + ' copied.', 2500); }
   catch { say(url, 6000); }
@@ -333,9 +373,9 @@ $('full').onclick = toggleFull;
 
 function ui() {
   const p = player.paused || player.ended;
-  $('play').textContent = p ? '▶' : '❚❚';
+  $('play').replaceChildren(ico(p ? 'play' : 'pause'));
   $('play').setAttribute('aria-label', p ? 'Play' : 'Pause');
-  $('mute').textContent = player.muted ? '🔇' : '🔊';
+  $('mute').replaceChildren(ico(player.muted ? 'muted' : 'sound'));
   const d = player.duration;
   if (isFinite(d)) { if (+seek.max !== d) { seek.max = d; review?.timeline(); } $('dur').textContent = stamp(d); }
   if (!scrubbing) { seek.value = player.time; $('now').textContent = stamp(player.time); }
@@ -395,7 +435,13 @@ canvas.addEventListener('pointermove', e => {
   const dx = e.clientX - p.x, dy = e.clientY - p.y;
   p.x = e.clientX; p.y = e.clientY;
   moved += Math.abs(dx) + Math.abs(dy);
-  if (pointers.size === 1) {
+  if (mode === 'flat') {
+    if (pointers.size === 1) flatMove(dx, dy);
+    else if (pointers.size === 2 && pinch) {
+      const [a, b] = [...pointers.values()], d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      flatMove(0, 0, d / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2); pinch.d = d;
+    }
+  } else if (pointers.size === 1) {
     // the picture follows the finger: degrees per pixel at the screen's centre
     const k = 180 / Math.PI / focalPx(view, Math.max(innerWidth, innerHeight));
     view.yaw -= dx * k;
@@ -417,12 +463,18 @@ const up = e => {
 };
 canvas.addEventListener('pointerup', up);
 canvas.addEventListener('pointercancel', up);
-const zoom = dy => { view.fov = clamp(view.fov * Math.exp(dy * 0.0015), 30, fovMax()); };
-canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY); }, {passive: false});
+const zoom = (dy, x, y) => { if (mode === 'flat') flatMove(0, 0, Math.exp(-dy * 0.0015), x, y); else view.fov = clamp(view.fov * Math.exp(dy * 0.0015), 30, fovMax()); };
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY, e.clientX, e.clientY); }, {passive: false});
 // (Safari's trackpad pinch; on touch screens the two pointers above do it)
 let gestureFov = 0;
-addEventListener('gesturestart', e => { e.preventDefault(); gestureFov = view.fov; });
-addEventListener('gesturechange', e => { e.preventDefault(); if (pointers.size < 2 && gestureFov) view.fov = clamp(gestureFov / e.scale, 30, fovMax()); });
+let gestureScale = 1;
+addEventListener('gesturestart', e => { e.preventDefault(); gestureFov = view.fov; gestureScale = 1; });
+addEventListener('gesturechange', e => {
+  e.preventDefault();
+  if (pointers.size >= 2 || !gestureFov) return;
+  if (mode === 'flat') { flatMove(0, 0, e.scale / gestureScale, e.clientX, e.clientY); gestureScale = e.scale; }
+  else view.fov = clamp(gestureFov / e.scale, 30, fovMax());
+});
 
 const keys = new Set();
 addEventListener('keydown', e => {
@@ -434,11 +486,12 @@ addEventListener('keydown', e => {
   else if (k === 'escape' && !ui0) setUI(true);
   else if (k === 'r' || k === 'home') resetView();
   else if (k === 'm') $('mute').click();
-  else if (k === 'g') setGuides(!guides);
-  else if (k === 'k') { const n = Object.keys(LENSES); setLens(n[(n.indexOf(lens) + 1) % n.length]); }
+  else if (k === 'v') setMode(mode === 'flat' ? 'dome' : 'flat');
+  else if (k === 'g' && mode === 'dome') setGuides(!guides);
+  else if (k === 'k' && mode === 'dome') { const n = Object.keys(LENSES); setLens(n[(n.indexOf(lens) + 1) % n.length]); }
   else if (k === 'i') setStats(!stats);
-  else if (k === '+' || k === '=') view.fov = clamp(view.fov / 1.1, 30, fovMax());
-  else if (k === '-') view.fov = clamp(view.fov * 1.1, 30, fovMax());
+  else if (k === '+' || k === '=') { if (mode === 'flat') flatMove(0, 0, 1.1); else view.fov = clamp(view.fov / 1.1, 30, fovMax()); }
+  else if (k === '-') { if (mode === 'flat') flatMove(0, 0, 1 / 1.1); else view.fov = clamp(view.fov * 1.1, 30, fovMax()); }
   else if (k.startsWith('arrow') || 'wasd'.includes(k) && k.length === 1) {
     if (e.target.type === 'range' && k.startsWith('arrow')) return;
     keys.add(k); e.preventDefault();
@@ -449,6 +502,11 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
 
 function step(dt) {
+  if (mode === 'flat') {   // (the arrows pan a zoomed picture; W A S D have nothing to walk)
+    const v = 600 * dt;
+    flatMove((keys.has('arrowleft') ? v : 0) - (keys.has('arrowright') ? v : 0), (keys.has('arrowup') ? v : 0) - (keys.has('arrowdown') ? v : 0));
+    return;
+  }
   const turn = 70 * dt;  // degrees per second
   if (keys.has('arrowleft')) view.yaw -= turn;
   if (keys.has('arrowright')) view.yaw += turn;
@@ -470,7 +528,7 @@ function placeLabels(eye, tilt) {
   const t = tilt * Math.PI / 180;
   const marks = [['label-front', [0, Math.cos(t), -Math.sin(t)], 14], ['label-zenith', [0, Math.sin(t), Math.cos(t)], 12]];
   for (const [id, dir, dy] of marks) {
-    const el = $(id), at = guides && project(dir.map((c, i) => c * R - eye[i]), view, innerWidth, innerHeight);
+    const el = $(id), at = guides && mode === 'dome' && project(dir.map((c, i) => c * R - eye[i]), view, innerWidth, innerHeight);
     el.hidden = !at || at[0] < -50 || at[0] > innerWidth + 50 || at[1] < -50 || at[1] > innerHeight + 50;
     if (!el.hidden) el.style.transform = `translate(${at[0].toFixed(1)}px, ${(at[1] + dy).toFixed(1)}px) translate(-50%, 0)`;
   }
@@ -513,6 +571,19 @@ function showStats(now) {
   const S = v.videoWidth || 0, f2 = n => isFinite(n) ? n.toFixed(2) : '–';
   const seg = player.segs[player.i];
   $('statsbox').style.top = $('top').getBoundingClientRect().bottom + 8 + 'px';   // (under the top bar, however it wraps)
+  const fr = `${fpsNow().toFixed(3).replace(/\.?0+$/, '')} fps${film?.fps ? '' : rate.found ? ' (measured)' : ' (assumed until it plays)'}`;
+  if (mode === 'flat') {
+    const box = flatRect(fv, srcSize.w, srcSize.h, innerWidth, innerHeight), dpr = Math.min(devicePixelRatio || 1, 2);
+    $('statsbox').textContent = [
+      `render   ${fps.toFixed(0)} fps`,
+      `video    ${vfps} fps${q ? `  ·  dropped ${q.droppedVideoFrames} of ${q.totalVideoFrames}` : ''}`,
+      `canvas   ${canvas.width}×${canvas.height} px  (dpr ${dpr})`,
+      `source   ${S ? S + '×' + v.videoHeight : '–'} px  ·  ${fr}  ·  segment ${player.i + 1}/${player.segs.length}`,
+      `view     flat, zoom ×${fv.zoom.toFixed(2)}${dither ? '' : '  ·  no dither'}`,
+      `source px per screen px  ${f2(srcSize.w / (box.w * dpr))}`,
+    ].join('\n');
+    return;
+  }
   $('statsbox').textContent = [
     `render   ${fps.toFixed(0)} fps`,
     `video    ${vfps} fps${q ? `  ·  dropped ${q.droppedVideoFrames} of ${q.totalVideoFrames}` : ''}`,
@@ -536,24 +607,75 @@ function frame(now) {
   const v = player.active;
   if (dome) {
     if (v.readyState >= 2 && (!v.paused || player.fresh)) {
-      try { dome.upload(v); player.fresh = false; posterShown = true; }
+      try { dome.upload(v); player.fresh = false; posterShown = true; sourceSize(v.videoWidth, v.videoHeight); }
       catch (e) { say('This video cannot be drawn (' + e.message + '). A ?src= link needs CORS headers.'); }
     }
-    const tilt = film?.tiltDegrees ?? 15, eye = eyeRelative();
-    dome.draw(view, {eye, radius: R, tilt, centreZ: domeCentre(tilt)[2], guides, dither});
-    placeLabels(eye, tilt);
+    if (mode === 'flat') dome.drawFlat(fv, srcSize.w, srcSize.h, dither);
+    else {
+      const tilt = film?.tiltDegrees ?? 15, eye = eyeRelative();
+      dome.draw(view, {eye, radius: R, tilt, centreZ: domeCentre(tilt)[2], guides, dither});
+      placeLabels(eye, tilt);
+    }
   }
   review?.render();
   if (!v.paused && !scrubbing) { seek.value = player.time; $('now').textContent = stamp(player.time); }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-// ------------------------------------------------------------------ review mode (review.js)
-var review = initReview({
-  film: () => film, player, view, canvas, say, zoom, setSeat, setLens: setLensK,
-  seat: () => seat, guides: () => guides,
-  dome: () => { const tilt = film?.tiltDegrees ?? 15; return {eye: eyeRelative(), radius: R, tilt}; },
-  eyeWorld: () => { const c = domeCentre(film?.tiltDegrees ?? 15), e = eyeRelative(); return e.map((v, i) => v + c[i]); },
+
+// ------------------------------------------------------------------ the frame rate: the film's own (catalog or
+// &fps=), else measured from the frames the browser presents while it plays (snapped to the usual rates), else 30
+const rate = {found: null, deltas: [], last: null};
+const RATES = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120];
+const fpsNow = () => film?.fps || rate.found || 30;
+for (const v of player.v) if (v.requestVideoFrameCallback) {
+  const cb = (now, md) => {
+    if (v === player.active && !v.paused && !rate.found && !film?.fps) {
+      const l = rate.last;
+      if (l && l.v === v && md.presentedFrames === l.n + 1) { const d = md.mediaTime - l.t; if (d > 0.004 && d < 0.2) rate.deltas.push(d); }
+      rate.last = {v, n: md.presentedFrames, t: md.mediaTime};
+      if (rate.deltas.length >= 15) {
+        // (the mean over consecutive frames tells 29.97 from 30; the nearest usual rate within 0.3% wins)
+        const m = rate.deltas.length / rate.deltas.reduce((a, b) => a + b, 0), near = RATES.reduce((a, b) => Math.abs(b - m) < Math.abs(a - m) ? b : a);
+        rate.measured = m;
+        rate.found = Math.abs(near - m) / near < 0.003 ? near : +m.toFixed(3);
+        review?.identityReady();   // (redraw the notes' timecodes)
+      }
+    }
+    v.requestVideoFrameCallback(cb);
+  };
+  v.requestVideoFrameCallback(cb);
+}
+
+// ------------------------------------------------------------------ which video this is (review.js videoIdentity)
+let identity = null, identityFor = null;
+for (const v of player.v) v.addEventListener('loadedmetadata', () => {
+  if (v !== player.active || !film || identityFor === film) return;
+  const f = identityFor = film;
+  videoIdentity(f, v, isFinite(player.duration) ? player.duration : v.duration)
+    .then(id => { if (film === f) { identity = id; review?.identityReady(); } })
+    .catch(e => console.warn('video identity:', e));
 });
-window.dome = {view, player, review, get seat() { return seat; }, setSeat, get guides() { return guides; }, setGuides, get film() { return film; }, openFilm};  // for checking from the console
+
+// ------------------------------------------------------------------ review mode (review.js): the view a note was
+// made from, and where a frame UV point is on the screen, in either mode
+const domeNow = () => ({eye: eyeRelative(), radius: R, tilt: film?.tiltDegrees ?? 15});
+function captureView() {
+  if (mode === 'flat') return {mode: 'flat', zoom: +fv.zoom.toFixed(3), cx: +fv.cx.toFixed(4), cy: +fv.cy.toFixed(4)};
+  return {yaw: +view.yaw.toFixed(2), pitch: +view.pitch.toFixed(2), fov: +view.fov.toFixed(2), lens: view.lens ?? 1, tilt: film?.tiltDegrees ?? 15,
+    seat: seat.centre ? {centre: true} : {row: +seat.row.toFixed(3), x: +seat.x.toFixed(3)}};
+}
+// (a note keeps the mode the visitor is in: its view comes back only in the mode it was made in)
+function restoreView(v) {
+  if (!v) return;
+  if (v.mode === 'flat') { if (mode === 'flat') Object.assign(fv, {zoom: v.zoom, cx: v.cx, cy: v.cy}); }
+  else if (mode === 'dome') { setLensK(v.lens ?? 1, v.fov); Object.assign(view, {yaw: v.yaw, pitch: v.pitch, fov: v.fov}); if (v.seat) setSeat({...v.seat}); }
+}
+var review = initReview({
+  film: () => film, player, canvas, say, zoom, fps: fpsNow, identity: () => identity, flat: () => mode === 'flat', captureView, restoreView,
+  toUV: (x, y, w, h) => mode === 'flat' ? flatScreenToUV(x, y, fv, srcSize.w, srcSize.h, w, h) : screenToUV(x, y, view, domeNow(), w, h),
+  toScreen: (uv, w, h) => mode === 'flat' ? flatUVToScreen(uv, fv, srcSize.w, srcSize.h, w, h) : uvToScreen(uv, view, domeNow(), w, h),
+});
+window.dome = {view, fv, player, review, get seat() { return seat; }, setSeat, get guides() { return guides; }, setGuides, get film() { return film; }, openFilm,
+  get mode() { return mode; }, setMode, get identity() { return identity; }, get fps() { return fpsNow(); }, rate};  // for checking from the console
 init();

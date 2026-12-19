@@ -1,17 +1,21 @@
-// Review mode: notes on the film, frame by frame, anchored to the dome. Each annotation has a frame, the view it was
-// made from, marks (pen, arrow, rectangle, ellipse, text) kept in master UV so they stay on the picture whatever the
-// seat or the head does, and a comment thread. Saved in localStorage per film and version; exported and imported as
-// JSON (the schema is in the README).
-import {screenToUV, uvToScreen} from './dome.js';
+// Review mode: notes on the film, frame by frame. Each annotation has a frame, the range of time its marks show
+// (start to end, both draggable on the timeline), the view it was made from, marks (pen, arrow, rectangle, ellipse,
+// text) kept in frame UV so they stay on the picture whatever the seat, the head or the flat zoom does, and a comment
+// thread. Saved in localStorage per film and version; exported and imported as JSON (the schema is in the README).
+// The notes know the video they were made on (videoIdentity) and say so loudly when it is not the one playing.
 
-const FPS = 30, SCHEMA = 1;
+const SCHEMA = 2;
 const COLORS = ['#ff4d4d', '#ffd23f', '#4dd0ff', '#6cff6c', '#ffffff'];
 const WIDTHS = [2, 4, 8];
-const TOOLS = [['look', '✋', 'Look around (1)'], ['select', '⬚', 'Select, move, delete a mark (2)'], ['pen', '✎', 'Pen (3)'],
-  ['arrow', '↗', 'Arrow (4)'], ['rect', '▭', 'Rectangle (5)'], ['ellipse', '◯', 'Ellipse (6)'], ['text', 'T', 'Text (7)']];
+const TOOLS = [['look', 'look', 'Look around, or pan in flat (1)'], ['select', 'select', 'Select, move, delete a mark; Shift-drag moves the whole note (2)'], ['pen', 'pen', 'Pen (3)'],
+  ['arrow', 'arrow', 'Arrow (4)'], ['rect', 'rect', 'Rectangle (5)'], ['ellipse', 'ellipse', 'Ellipse (6)'], ['text', 'text', 'Text (7)']];
 const $ = id => document.getElementById(id);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-const tc = t => { const f = Math.floor(t * FPS + 1e-4); return Math.floor(f / FPS / 60) + ':' + String(Math.floor(f / FPS) % 60).padStart(2, '0') + ':' + String(f % FPS).padStart(2, '0'); };
+const q4 = v => Math.round(v * 1e4) / 1e4;   // (frame UV to 1/10000: 0.4 px on a 4096 px master)
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// an icon from the page's sprite (index.html)
+const ico = name => { const n = 'http://www.w3.org/2000/svg', s = document.createElementNS(n, 'svg'), u = document.createElementNS(n, 'use');
+  s.setAttribute('aria-hidden', 'true'); s.classList.add('ico'); u.setAttribute('href', '#i-' + name); s.append(u); return s; };
 const el = (tag, {dataset, ...props} = {}, ...kids) => {
   const n = Object.assign(document.createElement(tag), props);
   Object.assign(n.dataset, dataset);
@@ -26,10 +30,67 @@ export function shortHash(s) {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
+// ------------------------------------------------------------------ which video the notes belong to
+// A file from this device is fingerprinted by SHA-256 over its size in bytes as decimal text and a newline, then its
+// first 4 MiB, then its last 4 MiB (the whole file when it is 8 MiB or less): about 8 MiB read whatever the file's
+// size, so a 4 GB master takes as long as a small one. The same in a shell (s = the size in bytes):
+//   { printf '%d\n' $s; head -c 4194304 f; tail -c +$(( (s > 8388608 ? s - 4194304 : 4194304) + 1 )) f; } | shasum -a 256
+// Name, size, duration and resolution are kept beside it, as the fallback for films from a URL (no hash: their bytes
+// are not ours to read) and for browsers without crypto.subtle (pages not served over https or from localhost).
+const SAMPLE = 4 << 20;
+export async function videoIdentity(film, video, duration) {
+  const id = {name: film.file?.name || film.title || film.id, duration: isFinite(duration) ? +duration.toFixed(3) : null,
+    width: video.videoWidth || null, height: video.videoHeight || null};
+  const f = film.file;
+  if (!f) return id;
+  id.size = f.size;
+  if (!globalThis.crypto?.subtle) return id;
+  const parts = [new TextEncoder().encode(f.size + '\n'), f.slice(0, Math.min(f.size, SAMPLE))];
+  if (f.size > SAMPLE) parts.push(f.slice(Math.max(SAMPLE, f.size - SAMPLE)));
+  const t0 = performance.now();
+  id.sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await new Blob(parts).arrayBuffer()))]
+    .map(b => b.toString(16).padStart(2, '0')).join('');
+  id.hashed = 'size + first and last 4 MiB';
+  console.debug(`video identity: ${((performance.now() - t0)).toFixed(0)} ms for ${(f.size / 1e6).toFixed(0)} MB`);
+  return id;
+}
+// true: the same video; false: another one; null: can't tell
+export function sameVideo(a, b) {
+  if (!a || !b) return null;
+  if (a.sha256 && b.sha256) return a.sha256 === b.sha256;
+  if (a.size && b.size && a.size !== b.size) return false;
+  if (a.width && b.width && (a.width !== b.width || a.height !== b.height)) return false;
+  if (a.duration && b.duration && Math.abs(a.duration - b.duration) > 0.1) return false;
+  return a.name && a.name === b.name ? true : null;
+}
+const mmss = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+export function describeVideo(v) {
+  if (!v) return 'this video';
+  const bits = [v.width && v.width + '×' + v.height, v.duration && mmss(v.duration), v.size && (v.size / 1e6).toFixed(v.size < 1e8 ? 1 : 0) + ' MB',
+    v.sha256 && 'sha ' + v.sha256.slice(0, 8)].filter(Boolean);
+  return `“${v.name || '?'}”` + (bits.length ? ` (${bits.join(', ')})` : '');
+}
+
 export function initReview(api) {
   const overlay = $('marks'), ctx = overlay.getContext('2d');
   let on = false, tool = 'pen', color = COLORS[0], width = WIDTHS[1];
   let store = null, key = '', selected = null, selMark = null, draft = null, undo = [], redo = [];
+  // the frame rate: the catalog's or the link's, else measured while playing, else 30 (see fpsNow in viewer.js)
+  const fps = () => api.fps();
+  const frameAt = t => Math.floor(t * fps() + 1e-4);
+  // (times of ranges sit at frame centres, so rounding them can't tip them into the next frame)
+  const snap = t => +((frameAt(Math.max(0, t)) + 0.5) / fps()).toFixed(4);
+  // m:ss:ff (ff: the frame within its second, from 0)
+  const tc = t => { const r = fps(), f = frameAt(t), sec = Math.floor((f + 1e-6) / r); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + ':' + String(f - Math.ceil(sec * r - 1e-6)).padStart(2, '0'); };
+  // a note's range: start and end (old notes: their window around the frame, or held to holdUntil)
+  function migrate(a) {
+    if (a.start == null || a.end == null) {
+      const w = a.window ?? 0.5;
+      a.start = snap(a.time - w); a.end = snap(a.holdUntil != null ? Math.max(a.holdUntil, a.time) : a.time + w);
+    }
+    delete a.window; delete a.holdUntil; delete a.frame;
+    return a;
+  }
 
   // ---------------------------------------------------------------- storage
   function load() {
@@ -38,7 +99,9 @@ export function initReview(api) {
     key = 'dome-review:' + f.id + ':' + f.version;
     try { store = JSON.parse(localStorage.getItem(key)); } catch { store = null; }
     if (!store || !Array.isArray(store.annotations)) store = {schema: SCHEMA, film: f.id, title: f.title, version: f.version, annotations: []};
-    selected = selMark = null; undo = []; redo = [];
+    store.annotations.forEach(migrate);
+    if (!store.video && api.identity()) store.video = api.identity();
+    selected = selMark = null; undo = []; redo = []; dismissed = false;
     renderList();
   }
   function persist() {
@@ -54,40 +117,75 @@ export function initReview(api) {
     selected = store.annotations.find(a => a.id === selected?.id) || null; selMark = null;
     save();
   }
-  function author() {
-    let name = localStorage.getItem('dome-author');
-    while (!name) {
-      name = (prompt('Your name, shown with your notes:') || '').trim();
-      if (!name) return null;
-      localStorage.setItem('dome-author', name);
+  // ---------------------------------------------------------------- who is reviewing: "Reviewing as …" at the top
+  // of the notes, changed in place (no browser prompts anywhere). A note made before a name is set is kept; the panel
+  // asks for the name and puts it on that note once given. A new name can be put on the notes signed with the old one.
+  const myName = () => localStorage.getItem('dome-author') || '';
+  function author() { const n = myName(); if (!n) { editingName = true; setSidebar(true); renderMe(); } return n; }
+  let editingName = false, renameOffer = null;
+  function renderMe() {
+    const box = $('me'), name = myName();
+    if (editingName || !name) {
+      const input = el('input', {value: name, placeholder: 'Your name', maxLength: 60, ariaLabel: 'Your name, shown with your notes'});
+      const commit = () => setName(input.value.trim());
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape' && name) { editingName = false; renderMe(); } });
+      box.replaceChildren(el('div', {className: 'q', textContent: name ? 'Your name on new notes:' : 'Who is reviewing? Your name goes on your notes.'}),
+        el('div', {className: 'edit'}, input, el('button', {textContent: 'Save', onclick: commit}), name ? el('button', {textContent: 'Cancel', onclick: () => { editingName = false; renderMe(); }}) : null));
+      if (editingName) requestAnimationFrame(() => input.focus());
+    } else {
+      box.replaceChildren(el('span', {textContent: 'Reviewing as '}), el('b', {textContent: name}),
+        el('button', {className: 'icon', title: 'Change your name', ariaLabel: 'Change your name', onclick: () => { editingName = true; renderMe(); }}, ico('pen')));
     }
-    return name;
+    if (renameOffer) {
+      const {from, to, n} = renameOffer;
+      box.append(el('div', {className: 'offer'}, el('span', {textContent: `Also sign the ${n} note${n === 1 ? '' : 's'} by “${from}” as “${to}”?`}),
+        el('button', {textContent: 'Rename', onclick: () => {
+          checkpoint();
+          for (const a of store.annotations) { let hit = false; if (a.author === from) { a.author = to; hit = true; } for (const c of a.comments) if (c.author === from) { c.author = to; hit = true; } if (hit) touch(a); }
+          renameOffer = null; save(); }}),
+        el('button', {textContent: 'Keep', onclick: () => { renameOffer = null; renderMe(); }})));
+    }
+  }
+  function setName(n) {
+    if (!n) return;
+    const old = myName();
+    localStorage.setItem('dome-author', n); editingName = false;
+    let filled = 0;   // (notes made while the name was still being asked for)
+    for (const a of store?.annotations || []) { if (!a.author) { a.author = n; filled++; } for (const c of a.comments) if (!c.author) { c.author = n; filled++; } }
+    const mine = old && old !== n ? (store?.annotations || []).filter(a => a.author === old || a.comments.some(c => c.author === old)).length : 0;
+    renameOffer = mine ? {from: old, to: n, n: mine} : null;
+    if (filled) save(); else renderList();
+  }
+  // a question in the page (a <dialog>, not the browser's confirm): resolves true for yes
+  function ask(text, yes, no = 'Cancel', danger = false) {
+    const d = $('ask');
+    $('ask-text').textContent = text; $('ask-yes').textContent = yes; $('ask-no').textContent = no;
+    $('ask-yes').classList.toggle('danger', danger);
+    d.returnValue = ''; d.showModal();
+    return new Promise(res => { d.onclose = () => res(d.returnValue === 'yes'); });
   }
 
   // ---------------------------------------------------------------- annotations
-  const frameNow = () => Math.floor(api.player.time * FPS + 1e-4);
+  const frameNow = () => frameAt(api.player.time);
   function newAnnotation() {
-    const who = author();
-    if (!who) return null;
-    const v = api.view, s = api.seat(), now = new Date().toISOString(), frame = frameNow();
-    const a = {id: uid(), frame, time: +(api.player.time).toFixed(3), window: 0.5, holdUntil: null,
-      view: {yaw: +v.yaw.toFixed(2), pitch: +v.pitch.toFixed(2), fov: +v.fov.toFixed(2), lens: v.lens ?? 1, tilt: api.dome().tilt, guides: api.guides(),
-        seat: s.centre ? {centre: true} : {row: +s.row.toFixed(3), x: +s.x.toFixed(3)}, eye: api.eyeWorld().map(c => +c.toFixed(3))},
+    const who = author();   // ('' until the reviewer has given a name: filled in when they do)
+    const now = new Date().toISOString(), t = snap(api.player.time);
+    const a = {id: uid(), time: t, start: snap(t - 0.5), end: snap(t + 0.5), view: api.captureView(),
       marks: [], comments: [{id: uid(), author: who, text: '', created: now, edited: now}],
       author: who, created: now, updated: now, resolved: false, hidden: false, thumb: null};
+    if (!store.video && api.identity()) store.video = api.identity();
     store.annotations.push(a);
     return a;
   }
   // marks drawn now go to the selected annotation if it is at this frame, else to a new one
   function target() {
-    if (selected && selected.frame === frameNow()) return selected;
+    if (selected && frameAt(selected.time) === frameNow()) return selected;
     checkpoint();
     const a = newAnnotation();
     if (a) select(a, false);
     return a;
   }
-  const visible = a => !a.hidden && (Math.abs(api.player.time - a.time) <= (a.window ?? 0.5) + 1e-3 ||
-    (a.holdUntil != null && api.player.time >= a.time - 1e-3 && api.player.time <= a.holdUntil + 1e-3));
+  const visible = a => { const f = frameNow(); return !a.hidden && f >= frameAt(a.start) && f <= frameAt(a.end); };
   function select(a, jumpTo = true, focus = jumpTo) {
     // (an annotation left with no marks and no words is dropped)
     if (selected && selected !== a && !selected.marks.length && !selected.comments.some(c => c.text.trim())) {
@@ -102,17 +200,16 @@ export function initReview(api) {
   }
   function jump(a) {
     api.player.pause();
-    api.player.seek((a.frame + 0.5) / FPS);
-    const v = a.view;
-    if (v) { api.setLens(v.lens ?? 1, v.fov); Object.assign(api.view, {yaw: v.yaw, pitch: v.pitch, fov: v.fov}); if (v.seat) api.setSeat({...v.seat}); }
+    api.player.seek((frameAt(a.time) + 0.5) / fps());
+    api.restoreView(a.view);
   }
   function touch(a) { a.updated = new Date().toISOString(); }
 
   // ---------------------------------------------------------------- geometry
   const dims = () => [overlay.clientWidth, overlay.clientHeight];
-  const toUV = (x, y) => { const [w, h] = dims(); return screenToUV(x, y, api.view, api.dome(), w, h); };
-  const toScreen = uv => { const [w, h] = dims(); return uvToScreen(uv, api.view, api.dome(), w, h); };
-  // shapes are kept as points along their outline, so they bend with the dome like the picture under them
+  const toUV = (x, y) => { const [w, h] = dims(); return api.toUV(x, y, w, h); };
+  const toScreen = uv => { const [w, h] = dims(); return api.toScreen(uv, w, h); };
+  // shapes are kept as points along their outline, so in the dome they bend like the picture under them
   function outline(type, a, b) {
     const pts = [];
     const along = (p, q) => { const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 6)); for (let i = 0; i < n; i++) pts.push([p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n]); };
@@ -124,6 +221,24 @@ export function initReview(api) {
       for (let i = 0; i <= n; i++) pts.push([cx + rx * Math.cos(2 * Math.PI * i / n), cy + ry * Math.sin(2 * Math.PI * i / n)]);
     }
     return pts;
+  }
+  // fewer points, same line: drop those within half a screen pixel of the line through their neighbours
+  // (Douglas–Peucker); in the dome no straight piece longer than 24 px, so lines still bend with the picture
+  function simplify(pts, maxSeg) {
+    if (pts.length < 3) return pts;
+    const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+      const [i, j] = stack.pop(), a = pts[i], b = pts[j], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+      let far = -1, fd = 0.5;
+      for (let k = i + 1; k < j; k++) {
+        const d = L ? Math.abs(dy * (pts[k][0] - a[0]) - dx * (pts[k][1] - a[1])) / L : Math.hypot(pts[k][0] - a[0], pts[k][1] - a[1]);
+        if (d > fd) { fd = d; far = k; }
+      }
+      if (far < 0 && L > maxSeg && j - i > 1) far = (i + j) >> 1;
+      if (far >= 0) { keep[far] = 1; stack.push([i, far], [far, j]); }
+    }
+    return pts.filter((p, k) => keep[k]);
   }
   const projected = m => m.points.map(toScreen);
   function distToMark(m, x, y) {
@@ -207,7 +322,7 @@ export function initReview(api) {
       for (const a of store.annotations) if (visible(a)) for (const m of a.marks) { const d = distToMark(m, ...p); if (d < bestD) { bestD = d; best = [a, m]; } }
       if (best && best[0] !== selected) select(best[0], false);
       selMark = best?.[1] || null;
-      if (best) { checkpoint(); down.moved = false; }
+      if (best) { checkpoint(); down.moved = false; down.all = e.shiftKey; }   // (Shift: the whole note's marks move)
       return;
     }
     if (tool === 'pen') draft = {type: 'pen', color, width, screen: [p]};
@@ -218,7 +333,8 @@ export function initReview(api) {
     const p = [e.offsetX, e.offsetY];
     if (tool === 'select' && selMark) {
       const dx = p[0] - down.last[0], dy = p[1] - down.last[1];
-      selMark.points = selMark.points.map(uv => { const s = toScreen(uv); return s ? (toUV(s[0] + dx, s[1] + dy) || uv) : uv; });
+      const move = m => { m.points = m.points.map(uv => { const s = toScreen(uv); const q = s && toUV(s[0] + dx, s[1] + dy); return q ? [q4(q[0]), q4(q[1])] : uv; }); };
+      if (down.all) selected.marks.forEach(move); else move(selMark);
       down.moved = true;
     } else if (draft?.type === 'pen') { const l = draft.screen[draft.screen.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) > 2) draft.screen.push(p); }
     else if (draft) draft.b = p;
@@ -229,44 +345,61 @@ export function initReview(api) {
     const d = down; down = null;
     if (tool === 'select') { if (selMark && d.moved) { touch(selected); thumb(selected); save(); } else if (selMark) undo.pop(); return; }
     let m = null;
-    if (tool === 'text') {
-      const text = (prompt('Text on the picture:') || '').trim();
-      if (text) m = {type: 'text', color, width, size: 12 + width * 2, text, screen: [d.p]};
-    } else if (draft) {
-      const pts = draft.type === 'pen' ? draft.screen : outline(draft.type, draft.a, draft.b);
+    if (tool === 'text') { textAt(d.p); return; }
+    if (draft) {
+      const pts = simplify(draft.type === 'pen' ? draft.screen : outline(draft.type, draft.a, draft.b), api.flat() ? Infinity : 24);
       const span = Math.hypot(d.last[0] - d.p[0], d.last[1] - d.p[1]);
       if (draft.type === 'pen' ? pts.length > 1 : span > 4) m = {type: draft.type, color, width, screen: pts};
     }
     draft = null;
+    addMark(m);
+  }
+  // the text tool: type on the picture where it was clicked; Enter (or clicking away) keeps it, Esc drops it
+  function textAt(p) {
+    const input = el('input', {className: 'textmark', placeholder: 'Text, then Enter', ariaLabel: 'Text on the picture'});
+    Object.assign(input.style, {left: p[0] + 'px', top: p[1] - (12 + width * 2) + 'px', color, fontSize: 12 + width * 2 + 'px'});
+    document.body.append(input);
+    requestAnimationFrame(() => input.focus());
+    let done = false;
+    const end = keep => {
+      if (done) return;
+      done = true;
+      const text = input.value.trim(); input.remove();
+      if (keep && text) addMark({type: 'text', color, width, size: 12 + width * 2, text, screen: [p]});
+    };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') end(true); else if (e.key === 'Escape') end(false); });
+    input.addEventListener('blur', () => end(true));
+  }
+  function addMark(m) {
     if (!m) return;
     const points = m.screen.map(p => toUV(p[0], p[1])).filter(Boolean);
     if (!points.length) return;
-    const fresh = !(selected && selected.frame === frameNow());
+    const fresh = !(selected && frameAt(selected.time) === frameNow());
     const a = target();
     if (!a) return;
     if (!fresh) checkpoint();
     delete m.screen;
-    a.marks.push({id: uid(), ...m, points: points.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)])});
+    a.marks.push({id: uid(), ...m, points: points.map(p => [q4(p[0]), q4(p[1])])});
     touch(a); thumb(a); save();
   }
   overlay.addEventListener('pointerup', finish);
   overlay.addEventListener('pointercancel', e => { if (down?.id === e.pointerId) { down = null; draft = null; } });
-  overlay.addEventListener('wheel', e => { e.preventDefault(); api.zoom(e.deltaY); }, {passive: false});
+  overlay.addEventListener('wheel', e => { e.preventDefault(); api.zoom(e.deltaY, e.clientX, e.clientY); }, {passive: false});
 
   // ---------------------------------------------------------------- toolbar
   const tools = $('tools');
-  for (const [id, icon, title] of TOOLS) tools.append(el('button', {className: 'tool', title, textContent: icon, onclick: () => setTool(id), dataset: {tool: id}}));
+  for (const [id, icon, title] of TOOLS) tools.append(el('button', {className: 'tool', title, onclick: () => setTool(id), dataset: {tool: id}}, ico(icon)));
   tools.append(el('hr'));
   for (const c of COLORS) { const b = el('button', {className: 'swatch', title: 'Colour', onclick: () => { color = c; paintTools(); }, dataset: {color: c}}); b.style.setProperty('--c', c); tools.append(b); }
   tools.append(el('hr'));
   for (const w of WIDTHS) { const i = el('i'); i.style.height = w + 'px'; tools.append(el('button', {className: 'width', title: 'Line width ' + w, onclick: () => { width = w; paintTools(); }, dataset: {width: w}}, i)); }
   tools.append(el('hr'),
-    el('button', {className: 'tool', title: 'Undo (⌘Z)', textContent: '↶', onclick: () => step(undo, redo)}),
-    el('button', {className: 'tool', title: 'Redo (⇧⌘Z)', textContent: '↷', onclick: () => step(redo, undo)}),
-    el('button', {className: 'tool', title: 'Delete the selected mark (Delete)', textContent: '⌫', onclick: deleteMark}),
+    el('button', {className: 'tool', title: 'Undo (⌘Z)', onclick: () => step(undo, redo)}, ico('undo')),
+    el('button', {className: 'tool', title: 'Redo (⇧⌘Z)', onclick: () => step(redo, undo)}, ico('redo')),
+    el('button', {className: 'tool', title: 'Delete the selected mark (Delete)', onclick: deleteMark}, ico('delete')),
     el('hr'),
-    el('button', {className: 'tool', title: 'A note on this frame, without marks (N)', textContent: '+', onclick: addNote}),
-    el('button', {className: 'tool', title: 'Notes list (L)', textContent: '☰', onclick: () => setSidebar($('notes').hidden)}));
+    el('button', {className: 'tool', title: 'A note on this frame, without marks (N)', onclick: addNote}, ico('note')),
+    el('button', {className: 'tool', title: 'Notes list (L)', onclick: () => setSidebar($('notes').hidden)}, ico('list')));
   function paintTools() {
     for (const b of tools.querySelectorAll('[data-tool]')) b.classList.toggle('on', b.dataset.tool === tool);
     for (const b of tools.querySelectorAll('[data-color]')) b.classList.toggle('on', b.dataset.color === color);
@@ -288,7 +421,8 @@ export function initReview(api) {
   function renderList() {
     if (!store) return;
     $('notes-version').textContent = (store.title || store.film) + ' · ' + store.version;
-    $('notes-name').textContent = localStorage.getItem('dome-author') || 'Set your name';
+    checkVideo();
+    renderMe();
     const items = [...store.annotations].sort((a, b) => a.time - b.time || a.created.localeCompare(b.created));
     list.replaceChildren(...items.map(card));
     if (!items.length) list.append(el('p', {className: 'empty', textContent: 'No notes yet. Pick a tool and draw on the picture, or press + for a note on this frame.'}));
@@ -302,7 +436,7 @@ export function initReview(api) {
     const head = el('div', {className: 'head', onclick: () => select(sel ? null : a, !sel)},
       a.thumb?.startsWith('data:image/') ? el('img', {src: a.thumb, alt: ''}) : el('div', {className: 'nothumb'}),
       el('div', {className: 'meta'},
-        el('div', {}, el('b', {textContent: tc(a.time)}), ' · ', el('span', {textContent: a.author})),
+        el('div', {}, el('b', {textContent: tc(a.time)}), ' · ', el('span', {textContent: a.author || 'you'})),
         el('div', {className: 'badges', textContent: badges}),
         el('p', {className: 'first', textContent: main.text.split('\n')[0] || '(no comment yet)'})));
     const c = el('div', {className: 'card' + (sel ? ' sel' : '') + (a.resolved ? ' resolved' : '') + (a.hidden ? ' off' : '')}, head);
@@ -316,59 +450,140 @@ export function initReview(api) {
     const reply = el('input', {placeholder: 'Reply… (Enter)'});
     reply.addEventListener('keydown', e => {
       if (e.key !== 'Enter' || !reply.value.trim()) return;
-      const who = author(); if (!who) return;
+      const who = author(); if (!who) return;   // (the panel asks for the name; the reply stays typed)
       const now = new Date().toISOString();
       a.comments.push({id: uid(), author: who, text: reply.value.trim(), created: now, edited: now}); touch(a); save();
     });
-    const win = el('select', {title: 'How long its marks show around its frame'},
-      ...[[0, 'this frame'], [0.5, '±0.5 s'], [2, '±2 s']].map(([v, l]) => el('option', {value: v, textContent: l, selected: (a.window ?? 0.5) === v})));
-    win.onchange = () => { a.window = +win.value; touch(a); save(); };
-    const hold = a.holdUntil != null
-      ? el('button', {textContent: 'Held to ' + tc(a.holdUntil) + ' ✕', title: 'Stop holding the marks', onclick: () => { a.holdUntil = null; touch(a); save(); }})
-      : el('button', {textContent: 'Hold to here', title: 'Keep the marks up from its frame to the current time', onclick: () => {
-        if (api.player.time <= a.time) { api.say('Move later in the film first, then press Hold to here.', 3000); return; }
-        a.holdUntil = +api.player.time.toFixed(3); touch(a); save(); }});
+    // (presets around its frame; the bar on the timeline drags to any range)
+    const W = [[0, 'this frame'], [0.5, '±0.5 s'], [2, '±2 s']], cur = W.find(([w]) => a.start === snap(a.time - w) && a.end === snap(a.time + w));
+    const win = el('select', {title: 'How long its marks show around its frame (or drag its bar on the timeline)'},
+      ...W.map(([v, l]) => el('option', {value: v, textContent: l, selected: cur?.[0] === v})),
+      cur ? null : el('option', {value: '', textContent: tc(a.start) + '–' + tc(a.end), selected: true, disabled: true}));
+    win.onchange = () => { checkpoint(); a.start = snap(a.time - +win.value); a.end = snap(a.time + +win.value); touch(a); save(); };
+    const hold = el('button', {textContent: 'Hold to here', title: 'Keep the marks up from its frame to the current time', onclick: () => {
+      if (api.player.time <= a.time) { api.say('Move later in the film first, then press Hold to here.', 3000); return; }
+      checkpoint(); a.start = Math.min(a.start, a.time); a.end = snap(api.player.time); touch(a); save(); }});
     c.append(reply, el('div', {className: 'actions'},
       el('button', {textContent: a.resolved ? 'Reopen' : 'Resolve', onclick: () => { a.resolved = !a.resolved; touch(a); save(); }}),
       el('button', {textContent: a.hidden ? 'Show' : 'Hide', onclick: () => { a.hidden = !a.hidden; touch(a); save(); }}),
       el('button', {textContent: 'Jump', onclick: () => jump(a)}),
       win, hold,
-      el('button', {textContent: 'Delete', className: 'danger', onclick: () => {
-        if (!confirm('Delete this note and its marks?')) return;
+      el('button', {textContent: 'Delete', className: 'danger', onclick: async () => {
+        if (!await ask('Delete this note and its marks? (⌘Z brings it back.)', 'Delete', 'Cancel', true)) return;
         checkpoint(); store.annotations = store.annotations.filter(x => x !== a); selected = null; save(); }})));
     return c;
   }
-  // the notes as small marks on the scrub bar
+  // the notes on the scrub bar: a dot at each note's frame and a bar over its range, in lanes above the bar where
+  // ranges overlap. Drag the dot or the bar to move the note (its range comes along), an end of the bar to change
+  // where its marks start or stop showing; frame by frame, the picture following, ⌘Z to undo. A click selects.
   function ticks() {
     const box = $('ticks'), d = api.player.duration;
     box.replaceChildren();
     if (!on || !store || !isFinite(d) || d <= 0) return;
-    for (const a of store.annotations) {
+    const lanes = [], pct = t => (100 * clamp(t, 0, d) / d).toFixed(3) + '%';
+    for (const a of [...store.annotations].sort((x, y) => x.start - y.start)) {
       if (a.hidden) continue;
-      const b = el('button', {className: 'tick' + (a.resolved ? ' resolved' : '') + (a === selected ? ' sel' : ''), title: tc(a.time) + ' ' + (a.comments[0]?.text || ''), onclick: () => select(a)});
-      b.style.left = (100 * a.time / d).toFixed(3) + '%';
-      box.append(b);
+      let lane = lanes.findIndex(end => end < a.start);
+      if (lane < 0) lane = lanes.length;
+      lanes[lane] = a.end;
+      const cls = (a.resolved ? ' resolved' : '') + (a === selected ? ' sel' : ''), tip = tc(a.time) + ' ' + (a.comments[0]?.text || '');
+      const bar = el('div', {className: 'span' + cls, title: tc(a.start) + '–' + tc(a.end) + ' · ' + tip},
+        el('i', {className: 'edge l', dataset: {drag: 'start'}}), el('i', {className: 'edge r', dataset: {drag: 'end'}}));
+      Object.assign(bar.style, {left: pct(a.start), width: `calc(${pct(a.end)} - ${pct(a.start)})`, top: (-12 - 9 * Math.min(lane, 3)) + 'px'});
+      bar.addEventListener('pointerdown', e => dragNote(e, a, e.target.dataset.drag || 'move'));
+      const dot = el('button', {className: 'tick' + cls, title: tip});
+      dot.style.left = pct(a.time);
+      dot.addEventListener('pointerdown', e => dragNote(e, a, 'move'));
+      box.append(bar, dot);
     }
+    box.append(el('span', {id: 'ticktip', hidden: true}));
+  }
+  function dragNote(e, a, what) {
+    e.preventDefault(); e.stopPropagation();
+    const width = $('ticks').getBoundingClientRect().width, d = api.player.duration, x0 = e.clientX;
+    const o = {time: a.time, start: a.start, end: a.end}, before = JSON.stringify(store.annotations), r = fps();
+    let moved = false;
+    api.player.pause();
+    const onMove = ev => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      moved = true;
+      const k = Math.round((ev.clientX - x0) / width * d * r) / r;   // whole frames
+      let at;
+      if (what === 'move') { const s = clamp(k, -o.start, d - o.end); a.time = snap(o.time + s); a.start = snap(o.start + s); a.end = snap(o.end + s); at = a.time; }
+      else if (what === 'start') { a.start = snap(clamp(o.start + k, 0, a.end)); at = a.start; }
+      else { a.end = snap(clamp(o.end + k, a.start, d)); at = a.end; }
+      if (what !== 'move') a.time = clamp(o.time, a.start, a.end);   // (its frame stays inside its range)
+      ticks();
+      const tip = $('ticktip');
+      tip.hidden = false; tip.style.left = (100 * at / d) + '%';
+      tip.textContent = what === 'move' ? tc(a.time) + '  (' + tc(a.start) + '–' + tc(a.end) + ')' : (what === 'start' ? 'from ' : 'to ') + tc(at);
+      if (!api.player.active.seeking) api.player.seek(at, true);
+    };
+    const onUp = () => {
+      removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp);
+      if (!moved) { select(a); return; }
+      undo.push(before); if (undo.length > 60) undo.shift(); redo = [];
+      touch(a); save();
+      api.player.seek(what === 'move' ? a.time : what === 'start' ? a.start : a.end);
+    };
+    addEventListener('pointermove', onMove); addEventListener('pointerup', onUp); addEventListener('pointercancel', onUp);
   }
 
+  // ---------------------------------------------------------------- the notes and the video they were made on
+  // (a banner that stays while notes from another video are here; × hides it, the list keeps a red reminder)
+  let dismissed = false;
+  function checkVideo() {
+    const cur = api.identity(), made = store?.video, other = store?.foreign?.[0];
+    let msg = '';
+    if (other) msg = `Some of these notes were imported from ${describeVideo(other)}${store.foreign.length > 1 ? ` and ${store.foreign.length - 1} more` : ''}; you are watching ${describeVideo(cur)}.`;
+    else if (sameVideo(made, cur) === false) msg = `They were made on ${describeVideo(made)}; you are watching ${describeVideo(cur)}.`;
+    if (msg) msg += ' Marks and times may not line up. You can still work with them.';
+    $('mismatch-text').textContent = msg;
+    $('mismatch').hidden = !msg || !on || dismissed;
+    const same = sameVideo(made, cur), nv = $('notes-video');
+    nv.textContent = msg ? '⚠ notes for another video' : same ? (cur?.sha256 ? '✓ this video (sha ' + cur.sha256.slice(0, 8) + ')' : '✓ this video') : cur ? 'video identity: unverified' : '';
+    nv.title = msg; nv.className = msg ? 'warn' : '';
+    nv.onclick = msg ? () => { dismissed = false; checkVideo(); } : null;
+  }
+  $('mismatch-close').onclick = () => { dismissed = true; checkVideo(); };
+
   // ---------------------------------------------------------------- export and import
+  // what a note needs and no more: defaults left out, points as one flat [u, v, u, v, …] list, pictures only when
+  // asked for; one note per line (schema 2, README)
+  function lean(a, pictures) {
+    const c0 = a.comments[0]?.created;
+    return {id: a.id, frame: frameAt(a.time), time: a.time, start: a.start, end: a.end, view: a.view,
+      marks: a.marks.map(m => ({type: m.type, color: m.color, width: m.width, ...(m.type === 'text' ? {text: m.text, size: m.size} : {}), uv: m.points.flatMap(p => [q4(p[0]), q4(p[1])])})),
+      comments: a.comments.map(c => ({id: c.id, author: c.author, text: c.text, created: c.created, ...(c.edited && c.edited !== c.created ? {edited: c.edited} : {})})),
+      ...(a.created !== c0 ? {created: a.created} : {}), ...(a.updated !== a.created ? {updated: a.updated} : {}),
+      ...(a.resolved ? {resolved: true} : {}), ...(a.hidden ? {hidden: true} : {}), ...(pictures && a.thumb ? {thumb: a.thumb} : {})};
+  }
+  function exportText(pictures) {
+    const head = {schema: SCHEMA, film: store.film, title: store.title, version: store.version, fps: +fps().toFixed(3), exported: new Date().toISOString(),
+      video: store.video || api.identity() || undefined, ...(store.foreign?.length ? {alsoFrom: store.foreign} : {})};
+    const notes = store.annotations.map(a => JSON.stringify(lean(a, pictures)));
+    return JSON.stringify({...head, annotations: []}).slice(0, -2) + (notes.length ? '\n' + notes.join(',\n') + '\n' : '') + ']}\n';
+  }
   $('notes-export').onclick = () => {
-    const authors = [...new Set(store.annotations.flatMap(a => a.comments.map(c => c.author)))];
-    const out = {schema: SCHEMA, film: store.film, title: store.title, version: store.version, fps: FPS, exported: new Date().toISOString(), authors, annotations: store.annotations};
-    const url = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], {type: 'application/json'}));
+    const txt = exportText($('notes-thumbs').checked);
+    const url = URL.createObjectURL(new Blob([txt], {type: 'application/json'}));
     const link = el('a', {href: url, download: `${store.film}_${store.version}_notes.json`});
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    return out;
+    return txt;
   };
   $('notes-import').onclick = () => $('notes-file').click();
   $('notes-file').onchange = async e => { const file = e.target.files[0]; e.target.value = ''; if (file) importText(await file.text()); };
-  function importText(txt) {
+  async function importText(txt) {
     let data;
     try { data = JSON.parse(txt); } catch { api.say('That file is not a notes file (JSON).', 4000); return; }
     if (!Array.isArray(data?.annotations)) { api.say('That file holds no notes.', 4000); return; }
-    if ((data.film !== store.film || data.version !== store.version) &&
-      !confirm(`These notes are for ${data.film} · ${data.version}; this is ${store.film} · ${store.version}. Import them here anyway?`)) return;
+    // which video: by the identity the file carries (schema 2), else by the film's id and version as before
+    const theirs = data.video && typeof data.video === 'object' ? data.video : null, cur = api.identity(), same = sameVideo(theirs, cur);
+    if (same === false) {
+      if (!await ask(`⚠ These notes are for another video.\n\nThe notes were made on:\n${describeVideo(theirs)}\n\nYou are watching:\n${describeVideo(cur)}\n\nImport them anyway? A warning stays on screen while they are here.`, 'Import anyway')) return;
+    } else if (same === null && (data.film !== store.film || data.version !== store.version) &&
+      !await ask(`These notes are for ${data.film} · ${data.version}; this is ${store.film} · ${store.version}. The file stores no video identity to check against.\n\nImport them here anyway?`, 'Import anyway')) return;
     checkpoint();
     let added = 0, merged = 0;
     for (const raw of data.annotations) {
@@ -382,9 +597,13 @@ export function initReview(api) {
       if (a.updated > have.updated) Object.assign(have, a);
       have.comments = comments.sort((x, y) => x.created.localeCompare(y.created));
     }
+    if (same === false) {
+      store.foreign = [...(store.foreign || []).filter(v => sameVideo(v, theirs) !== true), theirs];
+      dismissed = false;
+    } else if (!store.video && theirs) store.video = theirs;
     selected = null;
     save();
-    api.say(`Imported ${added} new note${added === 1 ? '' : 's'}, merged ${merged}.`, 4000);
+    api.say(`Imported ${added} new note${added === 1 ? '' : 's'}, merged ${merged}.` + (theirs ? '' : ' (No video identity stored in that file.)'), 5000);
   }
   // (an imported file is someone else's data: keep only the fields we know, with the types we expect)
   function clean(a) {
@@ -395,20 +614,23 @@ export function initReview(api) {
     const comments = (Array.isArray(a.comments) ? a.comments : []).filter(c => c && typeof c === 'object')
       .map(c => ({id: str(c.id) || uid(), author: str(c.author) || '?', text: str(c.text), created: str(c.created) || now, edited: str(c.edited) || now}));
     if (!comments.length) comments.push({id: uid(), author: str(a.author) || '?', text: '', created: now, edited: now});
-    const marks = (Array.isArray(a.marks) ? a.marks : []).filter(m => m && ['pen', 'arrow', 'rect', 'ellipse', 'text'].includes(m.type) && Array.isArray(m.points))
+    // (points: schema 2's flat uv list, or schema 1's [[u, v], …])
+    const pairs = m => Array.isArray(m.uv) ? m.uv.slice(0, 10000).reduce((o, x, i, l) => (i % 2 ? o : o.concat([[l[i], l[i + 1]]])), []) : Array.isArray(m.points) ? m.points : null;
+    const marks = (Array.isArray(a.marks) ? a.marks : []).filter(m => m && ['pen', 'arrow', 'rect', 'ellipse', 'text'].includes(m.type) && pairs(m))
       .map(m => ({id: str(m.id) || uid(), type: m.type, color: /^#[0-9a-f]{3,8}$/i.test(m.color) ? m.color : '#ff4d4d', width: num(m.width, 4),
         ...(m.type === 'text' ? {text: str(m.text).slice(0, 300), size: num(m.size, 20)} : {}),
-        points: m.points.filter(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])).slice(0, 5000).map(p => [+p[0], +p[1]])}));
+        points: pairs(m).filter(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])).slice(0, 5000).map(p => [+p[0], +p[1]])}));
     const v = a.view && typeof a.view === 'object' ? a.view : null;
-    return {id: a.id.slice(0, 64), frame: Math.round(num(a.frame, a.time * FPS)), time: num(a.time), window: num(a.window, 0.5),
-      holdUntil: a.holdUntil == null ? null : num(a.holdUntil), marks, comments,
-      view: v && {yaw: num(v.yaw), pitch: num(v.pitch, 24), fov: num(v.fov, 110), lens: num(v.lens, 1) === 0.5 ? 0.5 : 1, tilt: num(v.tilt, 15), guides: !!v.guides,
-        seat: v.seat?.centre ? {centre: true} : {row: num(v.seat?.row, 8), x: num(v.seat?.x)}, eye: Array.isArray(v.eye) ? v.eye.slice(0, 3).map(c => num(c)) : null},
-      author: str(a.author) || comments[0].author, created: str(a.created) || now, updated: str(a.updated) || now,
-      resolved: !!a.resolved, hidden: !!a.hidden, thumb: str(a.thumb).startsWith('data:image/') ? a.thumb.slice(0, 60000) : null};
+    const view = !v ? null : v.mode === 'flat' ? {mode: 'flat', zoom: clamp(num(v.zoom, 1), 1, 16), cx: num(v.cx, 0.5), cy: num(v.cy, 0.5)}
+      : {yaw: num(v.yaw), pitch: num(v.pitch, 24), fov: num(v.fov, 110), lens: num(v.lens, 1) === 0.5 ? 0.5 : 1, tilt: num(v.tilt, 15),
+        seat: v.seat?.centre ? {centre: true} : {row: num(v.seat?.row, 8), x: num(v.seat?.x)}};
+    const created = str(a.created) || comments[0].created;
+    return migrate({id: a.id.slice(0, 64), time: num(a.time), start: a.start == null ? null : num(a.start), end: a.end == null ? null : num(a.end),
+      window: num(a.window, 0.5), holdUntil: a.holdUntil == null ? null : num(a.holdUntil), marks, comments, view,
+      author: str(a.author) || comments[0].author, created, updated: str(a.updated) || created,
+      resolved: !!a.resolved, hidden: !!a.hidden, thumb: str(a.thumb).startsWith('data:image/') ? a.thumb.slice(0, 60000) : null});
   }
   $('notes-close').onclick = () => setSidebar(false);
-  $('notes-name').onclick = () => { const n = (prompt('Your name, shown with your notes:', localStorage.getItem('dome-author') || '') || '').trim(); if (n) { localStorage.setItem('dome-author', n); renderList(); } };
 
   // ---------------------------------------------------------------- the mode and its keys
   function setOn(v) {
@@ -418,7 +640,7 @@ export function initReview(api) {
     document.body.classList.toggle('reviewing', on);
     if (on) { api.player.pause(); if (!store) load(); setSidebar(true); }
     else { setSidebar(false); draft = null; selMark = null; down = null; }
-    paintTools(); ticks();
+    paintTools(); ticks(); if (store) checkVideo();
   }
   $('review').onclick = () => setOn(!on);
   addEventListener('keydown', e => {
@@ -435,16 +657,18 @@ export function initReview(api) {
     else if (k === 'escape') { selMark = null; draft = null; }
     else if (k === 'n') addNote();
     else if (k === 'l') setSidebar($('notes').hidden);
-    else if (k === ',' || k === '.') { api.player.pause(); api.player.seek((frameNow() + (k === '.' ? 1 : -1) + 0.5) / FPS); }
+    else if (k === ',' || k === '.') { api.player.pause(); api.player.seek((frameNow() + (k === '.' ? 1 : -1) + 0.5) / fps()); }
   });
   paintTools();
 
   return {
     render,
-    filmChanged() { store = null; if (on) load(); },
+    filmChanged() { store = null; if (on) load(); else $('mismatch').hidden = true; },
     timeline: ticks,
+    // the playing video's identity is known (hashing a local file takes a moment after it opens)
+    identityReady() { if (!store) return; if (!store.video && api.identity()) { store.video = api.identity(); persist(); } checkVideo(); },
     get on() { return on; },
     // (for checking from the console)
-    debug: {get store() { return store; }, importText, toUV, toScreen, setOn, setTool},
+    debug: {get store() { return store; }, importText, exportText, toUV, toScreen, setOn, setTool},
   };
 }
