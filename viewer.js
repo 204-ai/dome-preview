@@ -162,8 +162,11 @@ function parseHash() {
   return {id, t: isFinite(t) && t > 0 ? t : 0};
 }
 
+let goPicks = false;     // true while no film is open: the start panel's button opens the file picker, not Play
 function openFilm(f, t = 0) {
   film = {tiltDegrees: 15, ...f};
+  goPicks = false;
+  $('go').textContent = '▶ Play';
   // the notes belong to this version of the film: its "version", else a hash of what it plays
   film.version ||= shortHash(JSON.stringify(film.segments || film.src));
   document.title = film.title + ' · Dome preview';
@@ -224,7 +227,14 @@ async function init() {
     const {id, t} = parseHash();
     const f = catalog.find(c => c.id === id) || catalog[0];
     if (f) openFilm(f, f.id === id ? t : 0);
-    else { $('title').textContent = 'Dome preview'; $('description').textContent = 'Open a dome master from this device to watch it from a seat.'; }
+    else {
+      // no film in the catalog (films never go in this public site): the start panel's button picks a file instead
+      $('title').textContent = 'Dome preview';
+      $('description').textContent = 'Choose a dome master (or its web copy) on this device to watch it from a seat in the dome. Nothing is uploaded. You can also drop the file here.';
+      goPicks = true;
+      $('go').textContent = 'Select a movie file…';
+      $('go').disabled = false;
+    }
   }
 }
 window.addEventListener('hashchange', () => {
@@ -278,7 +288,10 @@ function togglePlay() {
   else player.pause();
   ui();
 }
-$('go').onclick = () => { $('start').hidden = true; togglePlay(); canvas.focus(); };
+$('go').onclick = () => {
+  if (goPicks) { $('file').click(); return; }
+  $('start').hidden = true; togglePlay(); canvas.focus();
+};
 $('play').onclick = togglePlay;
 $('mute').onclick = () => { player.setMuted(!player.muted); ui(); };
 // scrubbing shows the frames as the thumb moves: one seek at a time, the newest position next (a seek per input
