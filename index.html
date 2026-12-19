@@ -13,7 +13,10 @@
 </head>
 <body>
 <canvas id="view" tabindex="0" aria-label="Dome view. Drag or use the arrow keys to look around, scroll or pinch to zoom, W A S D to walk."></canvas>
+<canvas id="viewB" aria-hidden="true" hidden></canvas>
 <canvas id="marks" aria-hidden="true"></canvas>
+<div id="frameguide" aria-hidden="true" hidden><i class="act"></i><i class="ttl"></i><span></span></div>
+<div id="wipe" hidden><i></i><span class="a">A</span><span class="b">B</span></div>
 
 <!-- the icons: drawn for this viewer (24-unit grid, 1.8 strokes in the text colour), same licence as the rest of it -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -49,6 +52,12 @@
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
     <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M4 15v4h16v-4"/></symbol>
     <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4m0 0L8 8m4-4 4 4M4 15v4h16v-4"/></symbol>
+    <symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 3.5 20 6.5l-3 3M20 6.5H8.5A4.5 4.5 0 0 0 4 11v1M7 20.5 4 17.5l3-3M4 17.5h11.5A4.5 4.5 0 0 0 20 13v-1"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M12 3v18M6.5 12h2.5M15 12h2.5M16.25 10.75v2.5"/></symbol>
+    <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8 14.5h8"/></symbol>
+    <symbol id="i-frame" viewBox="0 0 24 24"><path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><rect x="7" y="8.5" width="10" height="7" rx=".5" stroke-dasharray="2 2"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 12 16 6.5" /><circle cx="12" cy="12" r="1.2" fill="currentColor"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
   </defs>
 </svg>
@@ -59,29 +68,33 @@
   <span class="spacer"></span>
   <span class="grp" aria-label="View">
     <button id="flat" title="Flat: the video as a normal player shows it, without the dome (V)" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-flat"/></svg><span class="lbl">Flat</span></button>
-    <label class="pick" id="lenspick" title="Lens: how the view is laid onto your flat screen. Natural: about what is in front of you, shapes kept. Wide: most of the dome. Rectilinear: straight lines, stretched edges (K)"><svg class="ico" aria-hidden="true"><use href="#i-lens"/></svg><select id="lens" aria-label="Lens"></select></label>
+    <label class="pick" id="lenspick" title="Lens: how the view is laid onto your flat screen. Natural: about what is in front of you, shapes kept. Wide: most of the dome. Rectilinear: straight lines, stretched edges (E)"><svg class="ico" aria-hidden="true"><use href="#i-lens"/></svg><select id="lens" aria-label="Lens"></select></label>
     <button id="guides" class="icon" aria-label="Guides" title="Guides: where the dome begins and ends and where its front is (G)" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-guides"/></svg></button>
+    <button id="minimap-btn" class="icon" aria-label="Map" title="Map of the whole dome master: where you look, where the notes are; click it to look there (Shift+M)" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-map"/></svg></button>
     <button id="reset" class="icon" aria-label="Reset view" title="Reset the view: face the front, zoom out (R)"><svg class="ico" aria-hidden="true"><use href="#i-reset"/></svg></button>
   </span>
   <span class="grp" aria-label="Review">
     <button id="review" title="Review: draw and comment on frames (C)" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-review"/></svg><span class="lbl">Review</span></button>
+    <button id="compare" class="icon" aria-label="Compare" title="Compare with another version: open a second file, then switch (B), wipe or side by side" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-compare"/></svg></button>
   </span>
   <span class="grp" aria-label="Screen">
-    <button id="stats" class="icon" aria-label="Stats" title="Stats: frame rate, resolution and sharpness (I)" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-stats"/></svg></button>
+    <button id="stats" class="icon" aria-label="Stats" title="Stats: frame rate, resolution and sharpness (Q)" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-stats"/></svg></button>
     <button id="hideui" class="icon" aria-label="Hide UI" title="Hide every control, to show the film (H). H, Esc, a tap or a long press brings them back"><svg class="ico" aria-hidden="true"><use href="#i-hide"/></svg></button>
+    <button id="keysbtn" class="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg class="ico" aria-hidden="true"><use href="#i-keys"/></svg></button>
     <button id="full" class="icon" aria-label="Fullscreen" title="Fullscreen (F)"><svg class="ico" aria-hidden="true"><use href="#i-full"/></svg></button>
   </span>
   <span class="grp">
     <button id="open" title="Open a dome master or any other video from this device (nothing is uploaded)"><svg class="ico" aria-hidden="true"><use href="#i-open"/></svg><span class="lbl">Open</span></button>
   </span>
   <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v,.webm" hidden>
+  <input id="fileB" type="file" accept="video/*,.mov,.mp4,.m4v,.webm" hidden>
 </header>
 
 <div id="start" class="start">
   <h1 id="title">Dome preview</h1>
   <p id="description"></p>
   <button id="go" class="go" disabled><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg>Play</button>
-  <p class="hint">Drag to look around · scroll or pinch to zoom · arrow keys, W A S D to walk · V for flat or dome · G for guides · K for the lens · C to review and annotate · H to hide the controls · space to pause</p>
+  <p class="hint">Drag to look around · scroll or pinch to zoom · arrow keys, W A S D to walk · V for flat or dome · G for guides · E for the lens · C to review and annotate · H to hide the controls · space to pause · ? for every key</p>
 </div>
 
 <footer class="bar bottom" id="bottom">
@@ -89,27 +102,66 @@
   <output id="now">0:00</output>
   <span class="seekwrap"><input id="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position in the film"><span id="ticks"></span></span>
   <output id="dur">0:00</output>
+  <select id="speed" aria-label="Speed" title="Playback speed (J K L shuttle on top of it)"></select>
+  <button id="loop" class="icon" aria-label="Loop" title="Loop the selected note's range, or the whole film (\\)" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-loop"/></svg></button>
   <button id="mute" class="icon" aria-label="Mute" title="Sound on or off (M)"><svg class="ico" aria-hidden="true"><use href="#i-sound"/></svg></button>
   <button id="link" class="icon" aria-label="Link" title="Copy a link to this moment"><svg class="ico" aria-hidden="true"><use href="#i-link"/></svg></button>
 </footer>
 <p id="status" role="status"></p>
 <div id="mismatch" class="mismatch" role="alert" hidden><b>⚠ These notes are for another video.</b> <span id="mismatch-text"></span>
+  <button id="mismatch-open" title="Open the video these notes were made on">Open the right video…</button>
   <button id="mismatch-close" class="icon" aria-label="Hide this warning (the notes list keeps a reminder)"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button></div>
 <p id="uihint" hidden>H, Esc or a long press to show the controls</p>
 <nav id="tools" class="tools" hidden aria-label="Review tools"></nav>
 <aside id="notes" class="notes" hidden aria-label="Notes">
-  <header><div><b>Notes</b> <small id="notes-version"></small></div><button id="notes-close" class="icon" aria-label="Close the notes" title="Close the notes (L)"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+  <header><div><b>Notes</b> <small id="notes-version"></small></div><button id="notes-close" class="icon" aria-label="Close the notes" title="Close the notes (Shift+L)"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button></header>
   <div id="me" class="me"></div>
-  <div class="row"><span class="spacer"></span>
-    <button id="notes-import" title="Add notes from a JSON file (merged by id)"><svg class="ico" aria-hidden="true"><use href="#i-import"/></svg>Import</button><button id="notes-export" title="Save these notes as a JSON file"><svg class="ico" aria-hidden="true"><use href="#i-export"/></svg>Export</button></div>
   <div class="row small"><span id="notes-video"></span><span class="spacer"></span>
-    <label title="Put each note's small picture into the exported file (larger file)"><input type="checkbox" id="notes-thumbs"> pictures in export</label></div>
+    <label title="Your verdict on this version, saved with your name">Verdict <select id="verdict">
+      <option value="">–</option><option value="approved">Approved</option><option value="changes">Changes requested</option><option value="commented">Commented</option></select></label></div>
+  <div class="row filters">
+    <select id="f-status" aria-label="Show"><option value="open">Open</option><option value="resolved">Resolved</option><option value="all" selected>All</option></select>
+    <select id="f-author" aria-label="By"><option value="">Everyone</option></select>
+    <input id="f-search" type="search" placeholder="Search, #tag" aria-label="Search the notes">
+    <select id="f-sort" aria-label="Order"><option value="time">By time</option><option value="new">Newest</option></select>
+  </div>
+  <div class="row small"><span id="f-count"></span><span class="spacer"></span>
+    <label title="Marks also show while the film plays (within each note's range)"><input type="checkbox" id="marks-playing" checked> marks while playing</label></div>
   <div id="notes-list"></div>
-  <input id="notes-file" type="file" accept="application/json,.json" hidden>
+  <footer>
+    <button id="notes-import" title="Add notes from a notes file (JSON), a Resolve marker EDL or a marker CSV (merged by id)"><svg class="ico" aria-hidden="true"><use href="#i-import"/></svg>Import</button>
+    <details id="exportmenu"><summary class="btn"><svg class="ico" aria-hidden="true"><use href="#i-export"/></svg>Export</summary>
+      <div class="menu">
+        <div class="opts">
+          <label title="The timecode of the film's first frame, as on the editor's timeline">Start TC <input id="o-starttc" size="11" placeholder="00:00:00:00"></label>
+          <label title="Frame rate for frames and timecodes (kept with the notes)">fps <select id="o-fps"></select></label>
+          <label><input type="checkbox" id="o-open"> open notes only</label>
+          <label>Colours by <select id="o-colour"><option value="status">status</option><option value="author">author</option></select></label>
+          <label title="Put each note's small picture into the JSON file (larger file)"><input type="checkbox" id="notes-thumbs"> pictures in JSON</label>
+        </div>
+        <button id="notes-export" title="The notes file: everything, to import again or merge">Notes (JSON)</button>
+        <button id="x-csv" title="A row per note: timecodes, text, author, status, where">CSV</button>
+        <button id="x-edl" title="Timeline markers for DaVinci Resolve: Timelines › Import › Timeline Markers from EDL">Resolve markers (EDL)</button>
+        <button id="x-avid" title="Locators for Avid Media Composer (tab-separated text)">Avid locators (TXT)</button>
+        <button id="x-print" title="A report to print or save as PDF">Print / PDF</button>
+        <button id="x-link" title="A link with these notes inside it (nothing is uploaded)">Copy share link</button>
+        <button id="x-png" title="The selected note's marks as a transparent PNG at the source's own size, to lay over the master">Marks as PNG</button>
+        <button id="x-still" title="This frame with the marks on it, as you see it">Snapshot (PNG)</button>
+      </div>
+    </details>
+  </footer>
+  <input id="notes-file" type="file" accept="application/json,.json,.edl,.csv,.txt" hidden>
 </aside>
+<div id="report" hidden></div>
 <dialog id="ask"><form method="dialog"><p id="ask-text"></p>
   <div class="row"><button id="ask-no" value="no"></button><button id="ask-yes" value="yes"></button></div></form></dialog>
 <pre id="statsbox" hidden></pre>
+<div id="comparebar" class="comparebar" hidden><b id="cmp-which">A</b> <span id="cmp-names"></span>
+  <select id="cmp-mode" aria-label="How to compare"><option value="switch">Switch (B)</option><option value="wipe">Wipe</option><option value="side">Side by side</option></select>
+  <label title="Seconds B runs ahead of A (when the versions start at different times)">offset <input id="cmp-offset" type="number" step="0.04" value="0" size="5"> s</label>
+  <button id="cmp-close" class="icon" aria-label="Stop comparing"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+<canvas id="minimap" width="168" height="168" hidden title="Click to look there"></canvas>
+<dialog id="keys" class="keys"><form method="dialog"><header><b>Keyboard shortcuts</b><button value="" class="icon" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button></header><div id="keys-list"></div></form></dialog>
 <div id="labels" aria-hidden="true"><span id="label-front">FRONT</span><span id="label-zenith">ZENITH</span></div>
 <div id="drop" class="drop" hidden>Drop a video to play it here</div>
 </body>
