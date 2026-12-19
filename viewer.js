@@ -162,6 +162,17 @@ function parseHash() {
   return {id, t: isFinite(t) && t > 0 ? t : 0};
 }
 
+// a folder with an arrow out of it, drawn in the button's own colour
+function fileIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '22'); svg.setAttribute('height', '22'); svg.setAttribute('aria-hidden', 'true'); svg.classList.add('ico');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2h9A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5zM12 16.5v-6m0 0-2.5 2.5M12 10.5l2.5 2.5');
+  path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'currentColor'); path.setAttribute('stroke-width', '1.8');
+  path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path);
+  return svg;
+}
 let goPicks = false;     // true while no film is open: the start panel's button opens the file picker, not Play
 function openFilm(f, t = 0) {
   film = {tiltDegrees: 15, ...f};
@@ -230,9 +241,9 @@ async function init() {
     else {
       // no film in the catalog (films never go in this public site): the start panel's button picks a file instead
       $('title').textContent = 'Dome preview';
-      $('description').textContent = 'Choose a dome master (or its web copy) on this device to watch it from a seat in the dome. Nothing is uploaded. You can also drop the file here.';
+      $('description').textContent = 'Watch a dome master from a seat. Nothing is uploaded.';
       goPicks = true;
-      $('go').textContent = 'Select a movie file…';
+      $('go').replaceChildren(fileIcon(), document.createTextNode('Open film'));
       $('go').disabled = false;
     }
   }
