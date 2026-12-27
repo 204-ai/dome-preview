@@ -62,8 +62,8 @@
   </defs>
 </svg>
 
-<header class="bar top" id="top">
-  <label class="pick" title="The film"><svg class="ico" aria-hidden="true"><use href="#i-film"/></svg><span class="sr">Film</span><select id="film"></select></label>
+<header class="bar top no-film" id="top">
+  <label class="pick" id="filmpick" title="The film"><svg class="ico" aria-hidden="true"><use href="#i-film"/></svg><span class="sr">Film</span><select id="film"></select></label>
   <label class="pick" id="seatpick" title="Where you sit in the dome (W A S D walks)"><svg class="ico" aria-hidden="true"><use href="#i-seat"/></svg><span class="sr">Seat</span><select id="seat"></select></label>
   <span class="spacer"></span>
   <span class="grp" aria-label="View">
@@ -83,8 +83,8 @@
     <button id="keysbtn" class="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg class="ico" aria-hidden="true"><use href="#i-keys"/></svg></button>
     <button id="full" class="icon" aria-label="Fullscreen" title="Fullscreen (F)"><svg class="ico" aria-hidden="true"><use href="#i-full"/></svg></button>
   </span>
-  <span class="grp">
-    <button id="open" title="Open a dome master or any other video from this device (nothing is uploaded)"><svg class="ico" aria-hidden="true"><use href="#i-open"/></svg><span class="lbl">Open</span></button>
+  <span class="grp" id="open-group">
+    <button id="open" aria-label="Open a file…" title="Open a dome master or any other video from this device (nothing is uploaded)"><svg class="ico" aria-hidden="true"><use href="#i-open"/></svg><span class="lbl">Open</span></button>
   </span>
   <input id="file" type="file" accept="video/*,.mov,.mp4,.m4v,.webm" hidden>
   <input id="fileB" type="file" accept="video/*,.mov,.mp4,.m4v,.webm" hidden>

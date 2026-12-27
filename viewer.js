@@ -178,10 +178,9 @@ function ico(name) {
   svg.append(use);
   return svg;
 }
-let goPicks = false;     // true while no film is open: the start panel's button opens the file picker, not Play
 function openFilm(f, t = 0) {
   film = {tiltDegrees: 15, ...f};
-  goPicks = false;
+  $('top').classList.remove('no-film');
   modePinned = linkMode; linkMode = null;   // (the link's view is for the film it opens)
   if (modePinned) setMode(modePinned, false);
   srcSize.w = srcSize.h = 0;   // (its first frame picks the mode, unless pinned)
@@ -241,6 +240,8 @@ async function init() {
   } catch { say('The film list could not load. Use “Open file…” or reload.'); }
   for (const f of catalog) $('film').append(new Option(f.title, f.id));
   $('film').append(new Option('Open a file…', 'open'));
+  // A local file may have opened while the catalog was loading.
+  if (film) return;
   const src = new URLSearchParams(location.search).get('src');
   if (src) {
     const name = decodeURIComponent(src.split(/[?#]/)[0].split('/').pop() || 'video');
@@ -256,7 +257,6 @@ async function init() {
       // no film in the catalog (films never go in this public site): the start panel's button picks a file instead
       $('title').textContent = 'Dome preview';
       $('description').textContent = 'Watch a dome master from a seat, or any other video flat. Nothing is uploaded.';
-      goPicks = true;
       $('go').replaceChildren(ico('open'), document.createTextNode('Open film'));
       $('go').disabled = false;
     }
@@ -417,7 +417,7 @@ const stampNow = t => fmt(t);
 function setTcMode(m) { tcMode = m; try { localStorage.setItem('dome-tc', m); } catch {} ui(); review?.timeline(true); }
 for (const id of ['now', 'dur']) { $(id).onclick = () => setTcMode(TC_MODES[(TC_MODES.indexOf(tcMode) + 1) % TC_MODES.length]); $(id).title = 'Timecode, frames or seconds (click)'; }
 $('go').onclick = () => {
-  if (goPicks) { $('file').click(); return; }
+  if (!film) { $('file').click(); return; }
   $('start').hidden = true; togglePlay(); canvas.focus();
 };
 $('play').onclick = togglePlay;
